@@ -1,0 +1,1410 @@
+diff -ruN a/README.md b/README.md
+--- a/README.md	2026-12-27 13:58:31.932830605 +0000
++++ b/README.md	2026-12-27 13:58:31.935450601 +0000
+@@ -1,7 +1,8 @@
+-# STAR RUSH — corrida espacial arcade (etapa 1)
++# STAR RUSH — corrida espacial arcade (etapa 2)
+ 
+-Etapa 1: base do projeto (TypeScript + Vite), dados de naves/peças, atributos, montagem, progressão e salvamento (IndexedDB).
+-A tela atual é uma **bancada de testes** que usa os sistemas reais; o hangar 3D vem na etapa 2.
++Etapa 1: dados, atributos, montagem, progressão e salvamento (IndexedDB).
++Etapa 2: **hangar 3D** (WebGL 2 próprio, sem biblioteca 3D), nave montada por peças, loja de naves e peças, configurações e monitor de desempenho.
++A corrida jogável chega na etapa 3 (o botão está desativado até lá).
+ 
+ ## Rodar
+ ```
+@@ -15,5 +16,7 @@
+ ## Estrutura
+ - `src/data/` conteúdo (naves, peças, equilíbrio, textos) — **adicione conteúdo só aqui**
+ - `src/ships/` cálculo de atributos · `src/progression/` estado e comandos (puros) · `src/save/` salvamento e migração
+-- `src/core/` tipos e `GameStore` · `src/ui/` interface
++- `src/core/` tipos e `GameStore` · `src/ui/` interface (hangar, loja, configurações)
++- `src/render/` WebGL 2: malhas procedurais das peças (`models.ts`), shaders cel shading, hangar e miniaturas
++- Para trocar uma peça procedural por um modelo definitivo, mantenha o `modelId` e substitua o construtor em `src/render/models.ts`
+ - `legacy/` projeto anterior (gerador procedural e editor de silhuetas) para reaproveitar depois
+diff -ruN a/src/data/schema.ts b/src/data/schema.ts
+--- a/src/data/schema.ts	2026-12-27 13:58:31.933453267 +0000
++++ b/src/data/schema.ts	2026-12-27 13:58:31.936487331 +0000
+@@ -37,4 +37,6 @@
+   /** slot → id da peça entregue junto com a nave. */
+   defaultLoadout: Record<string, string>;
+   modelId: string;
++  /** Cores do cel shading (hex). */
++  palette: { primary: string; secondary: string; dark: string; glow: string; glass: string };
+ }
+diff -ruN a/src/data/ships.ts b/src/data/ships.ts
+--- a/src/data/ships.ts	2026-12-27 13:58:31.933396133 +0000
++++ b/src/data/ships.ts	2026-12-27 13:58:31.936474732 +0000
+@@ -13,14 +13,17 @@
+ 
+ export const SHIPS: ShipDef[] = [
+   { id: 'vanguard1', name: 'VANGUARD-1', class: 'balanced', price: 0, requiredPlayerLevel: 1, modelId: 'ship/vanguard',
++    palette: { primary: '#d81f2a', secondary: '#f3eaee', dark: '#16171f', glow: '#ff8a1f', glass: '#2b3a6b' },
+     description: 'Uma nave versátil e confiável, perfeita para pilotos que buscam equilíbrio entre velocidade e controle.',
+     base: { topSpeed: 500, acceleration: 520, handling: 500, turbo: 560, durability: 500, energy: 500, stability: 420, efficiency: 520 }, slots: SLOTS,
+     defaultLoadout: { fuselage: 'fus_standard', wings: 'wing_delta', engines: 'eng_ion', thrusters: 'thr_maneuver', cockpit: 'cab_standard', reactor: 'rea_compact', equipment1: 'equ_stabilizer' } },
+   { id: 'nova7', name: 'NOVA-7', class: 'speed', price: 8000, requiredPlayerLevel: 2, modelId: 'ship/nova',
++    palette: { primary: '#2f5fd0', secondary: '#e8edf7', dark: '#14172a', glow: '#33d6ff', glass: '#4aa8d8' },
+     description: 'Casco de exploração e combate refeito para corridas: rápida, nervosa e frágil.',
+     base: { topSpeed: 520, acceleration: 520, handling: 480, turbo: 520, durability: 500, energy: 460, stability: 440, efficiency: 500 }, slots: SLOTS,
+     defaultLoadout: { fuselage: 'fus_light', wings: 'wing_delta', engines: 'eng_ion', thrusters: 'thr_boost', cockpit: 'cab_aero', reactor: 'rea_compact' } },
+   { id: 'basalt', name: 'BASALT', class: 'endurance', price: 12000, requiredPlayerLevel: 4, modelId: 'ship/basalt',
++    palette: { primary: '#d9a21b', secondary: '#ebe5d2', dark: '#1a1a1e', glow: '#ffd24a', glass: '#7a5a1a' },
+     description: 'Blindada e estável: aguenta batidas e mantém a linha, ao custo de velocidade pura.',
+     base: { topSpeed: 540, acceleration: 510, handling: 460, turbo: 480, durability: 600, energy: 540, stability: 540, efficiency: 520 }, slots: SLOTS,
+     defaultLoadout: { fuselage: 'fus_standard', wings: 'wing_wide', engines: 'eng_eco', thrusters: 'thr_maneuver', cockpit: 'cab_standard', reactor: 'rea_compact', equipment1: 'equ_shield' } },
+diff -ruN a/src/main.ts b/src/main.ts
+--- a/src/main.ts	2026-12-27 13:58:31.933111136 +0000
++++ b/src/main.ts	2026-12-27 13:58:31.936362094 +0000
+@@ -4,7 +4,7 @@
+ import { IdbStore } from './save/idb';
+ import { migrate } from './save/schema';
+ import { MemoryStore, type SaveStore } from './save/store';
+-import { mountBench } from './ui/bench';
++import { mountApp } from './ui/app';
+ 
+ async function boot(): Promise<void> {
+   const root = document.getElementById('app')!;
+@@ -24,7 +24,7 @@
+   const game = new GameStore(loaded ?? createNewGame(), saver);
+   if (!raw) await game.flush();
+ 
+-  mountBench(root, game, persistent);
++  mountApp(root, game, persistent);
+   const flush = (): void => void game.flush();
+   addEventListener('pagehide', flush);
+   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+diff -ruN a/src/progression/commands.ts b/src/progression/commands.ts
+--- a/src/progression/commands.ts	2026-12-27 13:58:31.933247002 +0000
++++ b/src/progression/commands.ts	2026-12-27 13:58:31.936444840 +0000
+@@ -1,7 +1,7 @@
+ import { fail, ok, type Result } from '../core/types';
+ import { BALANCE, partMaxLevel, upgradeCost } from '../data/balance';
+ import { getPart, getShip } from '../data/catalog';
+-import { grantShipInPlace, partInstance, partUsage, type GameState } from './state';
++import { grantShipInPlace, partInstance, partUsage, type GameState, type Quality } from './state';
+ 
+ /**
+  * Comandos puros: recebem o estado e devolvem um NOVO estado (ou um erro com motivo).
+@@ -105,3 +105,10 @@
+   n.player.credits = Math.max(0, n.player.credits + Math.floor(amount));
+   return ok(n);
+ }
++
++export function setQuality(s: GameState, q: Quality): Result<GameState> {
++  if (!['auto', 'low', 'medium', 'high'].includes(q)) return fail('NOT_FOUND', 'Qualidade inválida.');
++  const n = clone(s);
++  n.settings.quality = q;
++  return ok(n);
++}
+diff -ruN a/src/render/drawer.ts b/src/render/drawer.ts
+--- a/src/render/drawer.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/drawer.ts	2026-12-27 13:58:31.936608323 +0000
+@@ -0,0 +1,65 @@
++import { GpuMesh, Prog } from './gl';
++import { hex, lookAt, multiply, perspective, translation, type Mat4, type Vec3 } from './math';
++import { bounds, type MeshData } from './mesh';
++import { GLOW_FS, GLOW_VS, OUTLINE_FS, OUTLINE_VS, SHIP_FS, SHIP_VS } from './shaders';
++
++export interface PaletteDef { primary: string; secondary: string; dark: string; glow: string; glass: string }
++export interface Palette { primary: Vec3; secondary: Vec3; dark: Vec3; glow: Vec3; glass: Vec3 }
++export const toPalette = (p: PaletteDef): Palette => ({ primary: hex(p.primary), secondary: hex(p.secondary), dark: hex(p.dark), glow: hex(p.glow), glass: hex(p.glass) });
++
++export interface DrawOpts { vp: Mat4; model: Mat4; cam: Vec3; pulse: number; outlinePx: number; viewH: number; fov: number }
++const LIGHT: Vec3 = [-0.45, 0.8, 0.55], RIM: Vec3 = [1, 0.55, 0.25];
++
++/** Desenha uma nave: cel shading, contorno (casco invertido) e halos de brilho. */
++export class ShipDrawer {
++  private ship: Prog; private line: Prog; private glow: Prog;
++  constructor(private gl: WebGL2RenderingContext) {
++    this.ship = new Prog(gl, SHIP_VS, SHIP_FS); this.line = new Prog(gl, OUTLINE_VS, OUTLINE_FS); this.glow = new Prog(gl, GLOW_VS, GLOW_FS);
++  }
++  draw(m: GpuMesh, pal: Palette, o: DrawOpts): void {
++    const gl = this.gl;
++    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(true);
++    gl.bindVertexArray(m.vao);
++    gl.cullFace(gl.BACK);
++    this.ship.use().m4('uVP', o.vp).m4('uModel', o.model).v3('uPrimary', pal.primary).v3('uSecondary', pal.secondary).v3('uDark', pal.dark).v3('uGlow', pal.glow).v3('uGlass', pal.glass)
++      .v3('uLight', LIGHT).v3('uCam', o.cam).v3('uRim', RIM).f('uPulse', o.pulse);
++    gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
++    gl.cullFace(gl.FRONT);
++    this.line.use().m4('uVP', o.vp).m4('uModel', o.model).v3('uCam', o.cam).f('uOutline', (o.outlinePx * 2 * Math.tan(o.fov / 2)) / o.viewH);
++    gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
++    gl.cullFace(gl.BACK);
++    if (m.glowCount) {
++      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
++      this.glow.use().m4('uVP', o.vp).m4('uModel', o.model).f('uPx', o.viewH / (2 * Math.tan(o.fov / 2))).v3('uGlow', pal.glow).f('uPulse', o.pulse);
++      gl.bindVertexArray(m.glowVao); gl.drawArrays(gl.POINTS, 0, m.glowCount);
++      gl.depthMask(true); gl.disable(gl.BLEND);
++    }
++    gl.bindVertexArray(null);
++  }
++}
++
++/** Gera miniaturas (naves e peças) em um canvas fora da tela, com fundo transparente. */
++export class ThumbRenderer {
++  private canvas = document.createElement('canvas');
++  private gl: WebGL2RenderingContext; private drawer: ShipDrawer;
++  constructor(w = 256, h = 160) {
++    this.canvas.width = w; this.canvas.height = h;
++    const gl = this.canvas.getContext('webgl2', { alpha: true, antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
++    if (!gl) throw new Error('WebGL 2 indisponível');
++    this.gl = gl; this.drawer = new ShipDrawer(gl);
++  }
++  render(mesh: MeshData, pal: Palette, yaw = 0.95, pitch = 0.3): string {
++    const gl = this.gl, gpu = new GpuMesh(gl, mesh), { min, max } = bounds(mesh), fov = 0.5;
++    const c: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
++    const radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2 * 0.6;
++    const d = radius / Math.sin(fov / 2);
++    const eye: Vec3 = [c[0] + d * Math.cos(pitch) * Math.sin(yaw), c[1] + d * Math.sin(pitch), c[2] + d * Math.cos(pitch) * Math.cos(yaw)];
++    const W = this.canvas.width, H = this.canvas.height;
++    const vp = multiply(perspective(fov, W / H, 0.5, 200), lookAt(eye, c));
++    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
++    this.drawer.draw(gpu, pal, { vp, model: translation(0, 0, 0), cam: eye, pulse: 0.5, outlinePx: 2, viewH: H, fov });
++    const url = this.canvas.toDataURL('image/png');
++    gpu.dispose();
++    return url;
++  }
++}
+diff -ruN a/src/render/gl.ts b/src/render/gl.ts
+--- a/src/render/gl.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/gl.ts	2026-12-27 13:58:31.936602802 +0000
+@@ -0,0 +1,51 @@
++import type { Mat4, Vec3 } from './math';
++import type { MeshData } from './mesh';
++
++export function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
++  const s = gl.createShader(type)!;
++  gl.shaderSource(s, src); gl.compileShader(s);
++  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`Shader inválido: ${gl.getShaderInfoLog(s)}`);
++  return s;
++}
++
++export class Prog {
++  readonly p: WebGLProgram;
++  private cache = new Map<string, WebGLUniformLocation | null>();
++  constructor(private gl: WebGL2RenderingContext, vs: string, fs: string) {
++    const p = gl.createProgram()!;
++    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
++    gl.linkProgram(p);
++    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`Programa inválido: ${gl.getProgramInfoLog(p)}`);
++    this.p = p;
++  }
++  use(): this { this.gl.useProgram(this.p); return this; }
++  private loc(n: string): WebGLUniformLocation | null {
++    if (!this.cache.has(n)) this.cache.set(n, this.gl.getUniformLocation(this.p, n));
++    return this.cache.get(n)!;
++  }
++  m4(n: string, v: Mat4): this { this.gl.uniformMatrix4fv(this.loc(n), false, v); return this; }
++  v3(n: string, v: Vec3): this { this.gl.uniform3f(this.loc(n), v[0], v[1], v[2]); return this; }
++  f(n: string, v: number): this { this.gl.uniform1f(this.loc(n), v); return this; }
++  i(n: string, v: number): this { this.gl.uniform1i(this.loc(n), v); return this; }
++}
++
++/** Malha na GPU: atributos 0 pos, 1 normal, 2 direção do contorno, 3 material; 4 = brilhos (pontos). */
++export class GpuMesh {
++  readonly vao: WebGLVertexArrayObject; readonly count: number; readonly glowVao: WebGLVertexArrayObject; readonly glowCount: number; readonly tris: number;
++  private bufs: WebGLBuffer[] = [];
++  constructor(private gl: WebGL2RenderingContext, m: MeshData) {
++    const buf = (target: number, data: ArrayBufferView): WebGLBuffer => { const b = gl.createBuffer()!; gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); this.bufs.push(b); return b; };
++    this.vao = gl.createVertexArray()!; gl.bindVertexArray(this.vao);
++    ([[0, m.pos, 3], [1, m.nrm, 3], [2, m.out, 3], [3, m.mat, 1]] as const).forEach(([loc, data, size]) => {
++      buf(gl.ARRAY_BUFFER, new Float32Array(data)); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
++    });
++    buf(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(m.idx));
++    this.count = m.idx.length; this.tris = m.idx.length / 3;
++    this.glowVao = gl.createVertexArray()!; gl.bindVertexArray(this.glowVao);
++    buf(gl.ARRAY_BUFFER, new Float32Array(m.glows.flatMap((g) => [...g.p, g.r])));
++    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 0, 0);
++    this.glowCount = m.glows.length;
++    gl.bindVertexArray(null);
++  }
++  dispose(): void { this.bufs.forEach((b) => this.gl.deleteBuffer(b)); this.gl.deleteVertexArray(this.vao); this.gl.deleteVertexArray(this.glowVao); }
++}
+diff -ruN a/src/render/hangar.ts b/src/render/hangar.ts
+--- a/src/render/hangar.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/hangar.ts	2026-12-27 13:58:31.936615987 +0000
+@@ -0,0 +1,146 @@
++import type { Quality } from '../progression/state';
++import { GpuMesh, Prog } from './gl';
++import { lookAt, multiply, perspective, translation, type Vec3 } from './math';
++import type { MeshData } from './mesh';
++import { ENV_FS, ENV_VS } from './shaders';
++import { ShipDrawer, type Palette } from './drawer';
++
++const FLOOR_Y = -1.7;
++interface EnvMesh { vao: WebGLVertexArrayObject; count: number }
++
++/** Hangar 3D: ambiente (piso com anéis, paredes com luzes), nave flutuando, câmera orbital, resolução adaptativa. */
++export class HangarRenderer {
++  readonly stats = { fps: 0, frameMs: 0, scale: 1, tris: 0, gpu: '' };
++  private gl: WebGL2RenderingContext; private drawer: ShipDrawer; private env: Prog; private floor: EnvMesh; private walls: EnvMesh;
++  private ship: GpuMesh | null = null; private pal: Palette | null = null;
++  private yaw = 0.85; private pitch = 0.2; private zoom = 1; private lastInput = -1e9;
++  private active = false; private raf = 0; private last = 0; private quality: Quality = 'auto';
++  private dyn = 1; private accMs = 0; private accN = 0; private fpsT = 0; private fpsN = 0;
++  private stage: HTMLElement | null = null; private ptrs = new Map<number, { x: number; y: number }>(); private pinch = 0;
++  private readonly fov = 0.62;
++
++  constructor(private canvas: HTMLCanvasElement) {
++    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
++    if (!gl) throw new Error('WebGL 2 indisponível neste navegador/dispositivo.');
++    this.gl = gl; this.drawer = new ShipDrawer(gl); this.env = new Prog(gl, ENV_VS, ENV_FS);
++    this.floor = this.mk(this.disc(18, 30, 96)); this.walls = this.mk(this.cylinder(64, 40, 96));
++    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
++    this.stats.gpu = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
++    canvas.addEventListener('pointerdown', this.down); canvas.addEventListener('pointermove', this.move);
++    canvas.addEventListener('pointerup', this.up); canvas.addEventListener('pointercancel', this.up);
++    canvas.addEventListener('wheel', this.wheel, { passive: false });
++    this.raf = requestAnimationFrame(this.frame);
++  }
++
++  // ---- geometria do ambiente
++  private disc(R: number, rings: number, seg: number): { p: number[]; i: number[] } {
++    const p = [0, FLOOR_Y, 0], i: number[] = [];
++    for (let r = 1; r <= rings; r++) for (let s = 0; s < seg; s++) { const a = (s / seg) * Math.PI * 2, rr = (r / rings) * R; p.push(Math.cos(a) * rr, FLOOR_Y, Math.sin(a) * rr); }
++    const id = (r: number, s: number): number => (r === 0 ? 0 : 1 + (r - 1) * seg + (s % seg));
++    for (let s = 0; s < seg; s++) i.push(0, id(1, s), id(1, s + 1));
++    for (let r = 1; r < rings; r++) for (let s = 0; s < seg; s++) i.push(id(r, s), id(r + 1, s), id(r, s + 1), id(r, s + 1), id(r + 1, s), id(r + 1, s + 1));
++    return { p, i };
++  }
++  private cylinder(R: number, H: number, seg: number): { p: number[]; i: number[] } {
++    const p: number[] = [], i: number[] = [];
++    for (let s = 0; s <= seg; s++) { const a = (s / seg) * Math.PI * 2; p.push(Math.cos(a) * R, FLOOR_Y, Math.sin(a) * R, Math.cos(a) * R, H, Math.sin(a) * R); }
++    for (let s = 0; s < seg; s++) { const a = s * 2; i.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
++    return { p, i };
++  }
++  private mk(g: { p: number[]; i: number[] }): EnvMesh {
++    const gl = this.gl, vao = gl.createVertexArray()!; gl.bindVertexArray(vao);
++    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.p), gl.STATIC_DRAW);
++    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
++    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(g.i), gl.STATIC_DRAW);
++    gl.bindVertexArray(null);
++    return { vao, count: g.i.length };
++  }
++
++  // ---- API
++  setShip(mesh: MeshData, pal: Palette): void {
++    this.ship?.dispose(); this.ship = new GpuMesh(this.gl, mesh); this.pal = pal; this.stats.tris = this.ship.tris;
++  }
++  setStage(el: HTMLElement | null): void { this.stage = el; }
++  setActive(a: boolean): void { this.active = a; if (a) this.last = 0; }
++  setQuality(q: Quality): void { this.quality = q; if (q !== 'auto') this.dyn = 1; }
++  dispose(): void { cancelAnimationFrame(this.raf); this.ship?.dispose(); }
++
++  // ---- entrada (mouse, toque e pinça)
++  private touch(): void { this.lastInput = performance.now(); }
++  private down = (e: PointerEvent): void => { this.canvas.setPointerCapture(e.pointerId); this.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); this.pinch = 0; this.touch(); };
++  private move = (e: PointerEvent): void => {
++    const p = this.ptrs.get(e.pointerId); if (!p) return;
++    if (this.ptrs.size === 2) {
++      const [a, b] = [...this.ptrs.values()]; p.x = e.clientX; p.y = e.clientY;
++      const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
++      if (this.pinch) this.zoom = Math.min(1.6, Math.max(0.55, (this.zoom * this.pinch) / d));
++      this.pinch = d;
++    } else {
++      this.yaw -= (e.clientX - p.x) * 0.008; this.pitch = Math.min(1.2, Math.max(-0.15, this.pitch + (e.clientY - p.y) * 0.006));
++      p.x = e.clientX; p.y = e.clientY;
++    }
++    this.touch();
++  };
++  private up = (e: PointerEvent): void => { this.ptrs.delete(e.pointerId); this.pinch = 0; this.touch(); };
++  private wheel = (e: WheelEvent): void => { e.preventDefault(); this.zoom = Math.min(1.6, Math.max(0.55, this.zoom * (1 + Math.sign(e.deltaY) * 0.08))); this.touch(); };
++
++  // ---- loop
++  private frame = (now: number): void => {
++    this.raf = requestAnimationFrame(this.frame);
++    if (!this.active || document.hidden) return;
++    const cap = this.quality === 'low' ? 30 : 0;
++    if (this.last && cap && now - this.last < 1000 / cap - 2) return;
++    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0.016;
++    this.last = now;
++    if (now - this.lastInput > 2500 && this.ptrs.size === 0) this.yaw += dt * 0.22; // gira sozinha quando ninguém mexe
++    const t0 = performance.now();
++    this.draw(now / 1000);
++    this.adapt(performance.now() - t0 + 0, dt);
++  };
++
++  private adapt(workMs: number, dt: number): void {
++    this.fpsN++; this.fpsT += dt;
++    if (this.fpsT >= 0.5) { this.stats.fps = Math.round(this.fpsN / this.fpsT); this.fpsN = 0; this.fpsT = 0; }
++    this.accMs += dt * 1000; this.accN++; this.stats.frameMs = Math.round(workMs * 10) / 10;
++    if (this.accN >= 45) {
++      const avg = this.accMs / this.accN; this.accMs = 0; this.accN = 0;
++      if (this.quality === 'auto') {
++        if (avg > 24 && this.dyn > 0.5) this.dyn = Math.max(0.5, this.dyn - 0.15);
++        else if (avg < 14 && this.dyn < 1) this.dyn = Math.min(1, this.dyn + 0.05);
++      }
++    }
++  }
++
++  private fit(): void {
++    const cap = { low: 1, medium: 1.5, high: 2, auto: 2 }[this.quality];
++    const s = Math.min(window.devicePixelRatio || 1, cap) * this.dyn * (this.quality === 'low' ? 0.75 : 1);
++    const w = Math.max(2, Math.round(this.canvas.clientWidth * s)), h = Math.max(2, Math.round(this.canvas.clientHeight * s));
++    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
++    this.stats.scale = Math.round(s * 100) / 100;
++  }
++
++  private draw(t: number): void {
++    const gl = this.gl;
++    this.fit();
++    const W = this.canvas.width, H = this.canvas.height, cw = this.canvas.clientWidth || 1, ch = this.canvas.clientHeight || 1;
++    let sx = 0, sy = 0, fh = 1, fw = 1;
++    if (this.stage?.isConnected) { // enquadra a nave no "palco" (área livre entre os painéis)
++      const r = this.stage.getBoundingClientRect(), c = this.canvas.getBoundingClientRect();
++      sx = ((r.left + r.width / 2 - c.left) / cw) * 2 - 1; sy = -(((r.top + r.height / 2 - c.top) / ch) * 2 - 1);
++      fh = Math.max(0.2, r.height / ch); fw = Math.max(0.2, r.width / cw);
++    }
++    const th = Math.tan(this.fov / 2), fit = Math.max(5 / (2 * th * fh), 10 / (2 * th * (cw / ch) * fw)); // distância para a nave caber no palco
++    const dist = Math.min(44, Math.max(11, fit)) * this.zoom, target: Vec3 = [0, 0.2, 0];
++    const eye: Vec3 = [target[0] + dist * Math.cos(this.pitch) * Math.sin(this.yaw), target[1] + dist * Math.sin(this.pitch), target[2] + dist * Math.cos(this.pitch) * Math.cos(this.yaw)];
++    const P = perspective(this.fov, W / H, 0.5, 90); P[8] = -sx; P[9] = -sy;
++    const vp = multiply(P, lookAt(eye, target));
++    gl.viewport(0, 0, W, H); gl.clearColor(0.03, 0.035, 0.06, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
++    gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
++    this.env.use().m4('uVP', vp).v3('uCam', eye).f('uTime', t);
++    for (const [m, kind] of [[this.floor, 0], [this.walls, 1]] as const) { this.env.i('uKind', kind); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0); }
++    gl.bindVertexArray(null);
++    if (this.ship && this.pal) {
++      this.drawer.draw(this.ship, this.pal, { vp, model: translation(0, Math.sin(t * 1.3) * 0.1, 0), cam: eye, pulse: 0.5 + 0.5 * Math.sin(t * 5), outlinePx: (2.4 * W) / cw, viewH: H, fov: this.fov });
++    }
++  }
++}
+diff -ruN a/src/render/math.ts b/src/render/math.ts
+--- a/src/render/math.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/math.ts	2026-12-27 13:58:31.936573999 +0000
+@@ -0,0 +1,23 @@
++export type Vec3 = [number, number, number];
++export type Mat4 = Float32Array;
++
++export const perspective = (fovy: number, aspect: number, near: number, far: number): Mat4 => {
++  const f = 1 / Math.tan(fovy / 2), o = new Float32Array(16);
++  o[0] = f / aspect; o[5] = f; o[10] = (far + near) / (near - far); o[11] = -1; o[14] = (2 * far * near) / (near - far);
++  return o;
++};
++const norm = (a: Vec3): Vec3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
++const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
++const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++
++export function lookAt(e: Vec3, t: Vec3, up: Vec3 = [0, 1, 0]): Mat4 {
++  const z = norm([e[0] - t[0], e[1] - t[1], e[2] - t[2]]), x = norm(cross(up, z)), y = cross(z, x);
++  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]);
++}
++export function multiply(a: Mat4, b: Mat4): Mat4 {
++  const o = new Float32Array(16);
++  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
++  return o;
++}
++export const translation = (x: number, y: number, z: number): Mat4 => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
++export const hex = (h: string): Vec3 => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as Vec3;
+diff -ruN a/src/render/mesh.ts b/src/render/mesh.ts
+--- a/src/render/mesh.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/mesh.ts	2026-12-27 13:58:31.936580785 +0000
+@@ -0,0 +1,142 @@
++import type { Vec3 } from './math';
++
++/** Índices de material usados pelo shader: cada um vira uma cor da paleta da nave. */
++export const MAT = { primary: 0, secondary: 1, dark: 2, glow: 3, glass: 4 } as const;
++export interface Glow { p: Vec3; r: number }
++export interface MeshData { pos: number[]; nrm: number[]; out: number[]; mat: number[]; idx: number[]; glows: Glow[] }
++
++const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
++const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
++const nrm = (a: number[]): number[] => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
++
++export interface LatheOpts { c?: Vec3; s?: [number, number]; n?: number; mat?: number; capA?: number; capB?: number; seg?: number }
++
++/** Construtor de malhas procedurais. Eixo da nave: +Z nariz, +Y cima, +X direita. Todas as faces saem com normal para fora. */
++export class MB {
++  pos: number[] = []; mat: number[] = []; idx: number[] = []; glows: Glow[] = [];
++
++  vert(x: number, y: number, z: number, m: number): number { this.pos.push(x, y, z); this.mat.push(m); return this.mat.length - 1; }
++  private p(i: number): Vec3 { return [this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]]; }
++
++  /** Sólido de revolução ao longo de +Z (perfil [z, raio] em ordem crescente de z); n>2 deixa a seção mais "quadrada". */
++  lathe(pr: readonly (readonly [number, number])[], o: LatheOpts = {}): this {
++    const S = o.seg ?? 16, c = o.c ?? [0, 0, 0], s = o.s ?? [1, 1], e = 2 / (o.n ?? 2), m = o.mat ?? 0, R: number[][] = [];
++    for (const [z, r] of pr) {
++      const q: number[] = [];
++      for (let j = 0; j < S; j++) {
++        const a = (j / S) * Math.PI * 2, co = Math.cos(a), si = Math.sin(a);
++        q.push(this.vert(c[0] + r * s[0] * Math.sign(co) * Math.abs(co) ** e, c[1] + r * s[1] * Math.sign(si) * Math.abs(si) ** e, c[2] + z, m));
++      }
++      R.push(q);
++    }
++    for (let k = 0; k < R.length - 1; k++) for (let j = 0; j < S; j++) {
++      const a = R[k][j], b = R[k][(j + 1) % S], cc = R[k + 1][j], d = R[k + 1][(j + 1) % S];
++      this.idx.push(a, b, cc, b, d, cc);
++    }
++    const cap = (ring: number[], z: number, cm: number, up: boolean): void => {
++      const ce = this.vert(c[0], c[1], c[2] + z, cm);
++      const rv = ring.map((i) => { const p = this.p(i); return this.vert(p[0], p[1], p[2], cm); });
++      for (let j = 0; j < S; j++) { const p = rv[j], q = rv[(j + 1) % S]; if (up) this.idx.push(ce, p, q); else this.idx.push(ce, q, p); }
++    };
++    if (o.capA !== undefined) cap(R[0], pr[0][0], o.capA, false);
++    if (o.capB !== undefined) cap(R[R.length - 1], pr[pr.length - 1][0], o.capB, true);
++    return this;
++  }
++
++  ellipsoid(c: Vec3, r: Vec3, m: number): this {
++    return this.lathe(Array.from({ length: 9 }, (_, i) => { const a = (i / 8) * Math.PI - Math.PI / 2; return [Math.sin(a) * r[2], Math.cos(a)] as [number, number]; }), { c, s: [r[0], r[1]], mat: m });
++  }
++
++  /** Prisma convexo: 4 pares [baixo, cima] em laço (planta vista de cima). */
++  slab(pr: readonly (readonly [Vec3, Vec3])[], m: number): this {
++    const p = [...pr.map((x) => x[0]), ...pr.map((x) => x[1])];
++    const ce = [0, 1, 2].map((i) => p.reduce((a, v) => a + v[i], 0) / 8);
++    for (const f of [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) {
++      const [a, b, c, d] = f.map((i) => p[i]);
++      const n = cross(sub(b, a), sub(c, a));
++      const mid = [0, 1, 2].map((i) => (a[i] + b[i] + c[i] + d[i]) / 4 - ce[i]);
++      const o = f.map((i) => this.vert(p[i][0], p[i][1], p[i][2], m));
++      if (n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] > 0) this.idx.push(o[0], o[1], o[2], o[0], o[2], o[3]);
++      else this.idx.push(o[0], o[2], o[1], o[0], o[3], o[2]);
++    }
++    return this;
++  }
++
++  /** Caixa alinhada aos eixos (centro, meia-medida). */
++  box(c: Vec3, h: Vec3, m: number): this {
++    const q = (sx: number, sz: number): [Vec3, Vec3] => [[c[0] + sx * h[0], c[1] - h[1], c[2] + sz * h[2]], [c[0] + sx * h[0], c[1] + h[1], c[2] + sz * h[2]]];
++    return this.slab([q(-1, 1), q(1, 1), q(1, -1), q(-1, -1)], m);
++  }
++
++  /** Anel no plano XY (eixo Z). */
++  torus(c: Vec3, R: number, r: number, m: number): this {
++    const U = 28, Sg = 10, g: number[][] = [];
++    for (let i = 0; i < U; i++) {
++      const a = (i / U) * Math.PI * 2, row: number[] = [];
++      for (let j = 0; j < Sg; j++) { const b = (j / Sg) * Math.PI * 2, k = R + r * Math.cos(b); row.push(this.vert(c[0] + k * Math.cos(a), c[1] + k * Math.sin(a), c[2] + r * Math.sin(b), m)); }
++      g.push(row);
++    }
++    for (let i = 0; i < U; i++) for (let j = 0; j < Sg; j++) {
++      const a = g[i][j], b = g[i][(j + 1) % Sg], d = g[(i + 1) % U][j], e = g[(i + 1) % U][(j + 1) % Sg];
++      this.idx.push(a, d, b, b, d, e);
++    }
++    return this;
++  }
++
++  glow(p: Vec3, r: number): this { this.glows.push({ p, r }); return this; }
++
++  finish(): MeshData {
++    const N = this.mat.length, n = new Array<number>(N * 3).fill(0);
++    for (let k = 0; k < this.idx.length; k += 3) {
++      const i = this.idx[k], j = this.idx[k + 1], l = this.idx[k + 2];
++      const f = cross(sub(this.p(j), this.p(i)), sub(this.p(l), this.p(i)));
++      for (const v of [i, j, l]) { n[v * 3] += f[0]; n[v * 3 + 1] += f[1]; n[v * 3 + 2] += f[2]; }
++    }
++    const nr: number[] = [], acc = new Map<string, number[]>(), key = (i: number): string => this.p(i).map((x) => Math.round(x * 400)).join();
++    for (let i = 0; i < N; i++) {
++      const v = nrm([n[i * 3], n[i * 3 + 1], n[i * 3 + 2]]);
++      nr.push(...v);
++      const k = key(i), a = acc.get(k) ?? [0, 0, 0];
++      acc.set(k, [a[0] + v[0], a[1] + v[1], a[2] + v[2]]);
++    }
++    const out: number[] = [];
++    for (let i = 0; i < N; i++) out.push(...nrm(acc.get(key(i))!));
++    return { pos: this.pos, nrm: nr, out, mat: this.mat, idx: this.idx, glows: this.glows };
++  }
++}
++
++// ---- utilidades sobre malhas prontas
++export function merge(...ms: MeshData[]): MeshData {
++  const o: MeshData = { pos: [], nrm: [], out: [], mat: [], idx: [], glows: [] };
++  for (const m of ms) {
++    const base = o.mat.length;
++    for (const k of ['pos', 'nrm', 'out', 'mat'] as const) for (const v of m[k]) o[k].push(v);
++    for (const i of m.idx) o.idx.push(i + base);
++    o.glows.push(...m.glows);
++  }
++  return o;
++}
++
++/** Escala e depois translada. Escala negativa espelha (e inverte o enrolamento para manter as faces para fora). */
++export function transform(m: MeshData, t: Vec3, s: Vec3 = [1, 1, 1]): MeshData {
++  const pos = m.pos.map((v, i) => v * s[i % 3] + t[i % 3]);
++  const fix = (a: number[]): number[] => { const o: number[] = []; for (let i = 0; i < a.length; i += 3) o.push(...nrm([a[i] * Math.sign(s[0]), a[i + 1] * Math.sign(s[1]), a[i + 2] * Math.sign(s[2])])); return o; };
++  const idx = m.idx.slice();
++  if (s[0] * s[1] * s[2] < 0) for (let i = 0; i < idx.length; i += 3) { const x = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = x; }
++  return { pos, nrm: fix(m.nrm), out: fix(m.out), mat: m.mat.slice(), idx, glows: m.glows.map((g) => ({ p: [g.p[0] * s[0] + t[0], g.p[1] * s[1] + t[1], g.p[2] * s[2] + t[2]] as Vec3, r: g.r })) };
++}
++export const withMirror = (m: MeshData): MeshData => merge(m, transform(m, [0, 0, 0], [-1, 1, 1]));
++
++export function bounds(m: MeshData): { min: Vec3; max: Vec3 } {
++  const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
++  for (let i = 0; i < m.pos.length; i++) { const a = i % 3; min[a] = Math.min(min[a], m.pos[i]); max[a] = Math.max(max[a], m.pos[i]); }
++  return { min, max };
++}
++export const triCount = (m: MeshData): number => m.idx.length / 3;
++/** Volume com sinal: positivo quando as faces apontam para fora (teste de sanidade do enrolamento). */
++export function signedVolume(m: MeshData): number {
++  let v = 0;
++  const P = (i: number): Vec3 => [m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2]];
++  for (let k = 0; k < m.idx.length; k += 3) { const a = P(m.idx[k]), b = P(m.idx[k + 1]), c = P(m.idx[k + 2]), x = cross(b, c); v += (a[0] * x[0] + a[1] * x[1] + a[2] * x[2]) / 6; }
++  return v;
++}
+diff -ruN a/src/render/models.ts b/src/render/models.ts
+--- a/src/render/models.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/models.ts	2026-12-27 13:58:31.936587971 +0000
+@@ -0,0 +1,142 @@
++import { getPart } from '../data/catalog';
++import type { Vec3 } from './math';
++import { MAT, MB, merge, transform, withMirror, type MeshData } from './mesh';
++
++const { primary: P, secondary: S, dark: D, glow: G, glass: GL } = MAT;
++const sm = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
++/** Aleta vertical: base do z frontal ao traseiro, subindo h, inclinada para trás em "rake". */
++const fin = (b: MB, x: number, zf: number, zb: number, y0: number, h: number, rake: number, m: number, th = 0.04): void => {
++  const p = (z: number, y: number): [Vec3, Vec3] => [[x - th, y, z], [x + th, y, z]];
++  b.slab([p(zf, y0), p(zb, y0), p(zb - rake * 0.3, y0 + h), p(zf - rake, y0 + h)], m);
++};
++
++// ---------------------------------------------------------------- corpo
++function fuselage(o: { L: number; w: number; h: number; nose: number; zc: number; intakes: boolean }): MeshData {
++  const b = new MB(), { L, w, h, nose, zc } = o;
++  const R = (t: number): number => (0.62 + 0.38 * sm(0, 0.35, t)) * (1 - 0.97 * sm(nose, 1, t) ** 1.25);
++  b.lathe(Array.from({ length: 29 }, (_, k) => [(k / 28 - 0.5) * L + zc, Math.max(0.03, R(k / 28))] as [number, number]), { s: [w, h], n: 2.7, mat: P, capA: D, capB: P });
++  b.box([0, h * 0.78, zc - L * 0.08], [0.07, 0.09, L * 0.26], S); // espinha dorsal
++  if (o.intakes) for (const sx of [-1, 1]) b.box([sx * w, -h * 0.05, zc - L * 0.02], [0.07, 0.12, L * 0.12], D); // entradas de ar
++  for (const sx of [-1, 1]) b.box([sx * w * 0.98, h * 0.1, zc + L * 0.28], [0.025, 0.03, L * 0.12], G); // faixa de luz
++  return b.finish();
++}
++
++// ---------------------------------------------------------------- asas (um lado, depois espelha)
++interface WingO { xin: number; span: number; rc: number; tc: number; sweep: number; z0: number; y0: number; rise: number; th: number; tip: 'fin' | 'blade' }
++function wings(o: WingO): MeshData {
++  const b = new MB(), N = 8;
++  const LE = (u: number): number => o.z0 + o.rc / 2 - o.sweep * u, CH = (u: number): number => o.rc * (1 - u) + o.tc * u;
++  const Y = (u: number): number => o.y0 + o.rise * u * u, T = (u: number): number => o.th * (1 - 0.7 * u) + 0.02;
++  for (let i = 0; i < N; i++) {
++    const u0 = i / N, u1 = (i + 1) / N;
++    const pt = (u: number, lead: boolean): [Vec3, Vec3] => { const x = o.xin + o.span * u, z = LE(u) - (lead ? 0 : CH(u)), y = Y(u), t = T(u); return [[x, y - t / 2, z], [x, y + t / 2, z]]; };
++    b.slab([pt(u0, true), pt(u0, false), pt(u1, false), pt(u1, true)], P);
++    const bd = (u: number, f: number): [Vec3, Vec3] => { const x = o.xin + o.span * u, z = LE(u) - CH(u) * f, y = Y(u) + T(u) / 2; return [[x, y - 0.005, z], [x, y + 0.012, z]]; };
++    b.slab([bd(u0, 0), bd(u0, 0.16), bd(u1, 0.16), bd(u1, 0)], S); // faixa no bordo de ataque
++  }
++  const xt = o.xin + o.span, zf = LE(1), zb = LE(1) - CH(1), yb = Y(1);
++  if (o.tip === 'fin') {
++    fin(b, xt, zf, zb, yb, 0.85, 0.35, P, 0.04);
++    b.box([xt, yb + 0.87, zf - 0.32], [0.05, 0.05, 0.1], G).glow([xt, yb + 0.87, zf - 0.32], 0.2);
++  } else {
++    b.box([xt - 0.1, yb, (zf + zb) / 2], [0.12, 0.05, Math.max(0.2, (zf - zb) / 2)], G).glow([xt, yb, zb], 0.25);
++  }
++  return withMirror(b.finish());
++}
++
++// ---------------------------------------------------------------- motores
++function engine(o: { n: number; r: number; len: number; gap: number; z: number; fins?: boolean }): MeshData {
++  const b = new MB(), { r, len: L } = o;
++  for (let i = 0; i < o.n; i++) {
++    const x = (i - (o.n - 1) / 2) * o.gap, c: Vec3 = [x, 0, o.z];
++    b.lathe([[-L, r], [-0.75 * L, 0.88 * r], [-0.35 * L, r], [0, 0.8 * r]], { c, mat: D, capA: G, seg: 20 });
++    b.lathe([[-L - 0.01, 1.07 * r], [-L + 0.32 * r, 1.07 * r]], { c, mat: S, seg: 20 });
++    b.glow([x, 0, o.z - L - 0.1], r * 2.3);
++    if (o.fins) { b.box([x, r * 1.2, o.z - L * 0.5], [0.03, 0.22, L * 0.3], P); b.box([x, -r * 1.2, o.z - L * 0.5], [0.03, 0.22, L * 0.3], P); }
++  }
++  return b.finish();
++}
++function thrusters(o: { x: number; y: number; z: number; len: number; r: number }): MeshData {
++  const b = new MB(), { r, len: L } = o, c: Vec3 = [o.x, o.y, o.z];
++  b.lathe([[-L, r], [-0.6 * L, 0.85 * r], [0, 0.55 * r]], { c, mat: D, capA: G });
++  b.lathe([[-L - 0.01, 1.1 * r], [-L + 0.25 * r * 2, 1.1 * r]], { c, mat: S });
++  b.glow([o.x, o.y, o.z - L - 0.05], r * 3);
++  return withMirror(b.finish());
++}
++
++// ---------------------------------------------------------------- cabine, reator, equipamentos
++function cockpit(c: Vec3, r: Vec3): MeshData {
++  const b = new MB();
++  b.ellipsoid(c, r, GL).box([c[0], c[1] - r[1] * 0.6, c[2]], [r[0] * 1.05, 0.05, r[2] * 0.9], S);
++  return b.finish();
++}
++function reactor(o: { r: number; ring: boolean; y: number; z: number }): MeshData {
++  const b = new MB(), { r } = o;
++  b.ellipsoid([0, o.y, o.z], [r * 1.1, r * 0.8, r * 1.6], D).ellipsoid([0, o.y + r * 0.45, o.z], [r * 0.6, r * 0.6, r * 0.6], G).glow([0, o.y + r * 0.45, o.z], r * 2.6);
++  if (o.ring) b.torus([0, o.y, o.z], r * 1.35, 0.04, S);
++  return b.finish();
++}
++const stabilizer = (): MeshData => { const b = new MB(); fin(b, 0.45, -2.2, -3.6, 0.18, 0.8, 0.7, P); b.glow([0.45, 0.98, -3.0], 0.18); return withMirror(b.finish()); };
++const shield = (): MeshData => new MB().ellipsoid([0, 0.42, -1.9], [0.34, 0.2, 0.6], D).ellipsoid([0, 0.55, -1.9], [0.2, 0.1, 0.4], G).glow([0, 0.6, -1.9], 0.5).finish();
++const capacitor = (): MeshData => {
++  const b = new MB();
++  b.lathe([[-0.9, 0.12], [-0.7, 0.14], [0.7, 0.14], [0.9, 0.12]], { c: [0.5, 0.42, -1.6], mat: D, capA: G, capB: G });
++  b.lathe([[-0.05, 0.16], [0.05, 0.16]], { c: [0.5, 0.42, -1.6], mat: S }).glow([0.5, 0.42, -2.5], 0.25);
++  return withMirror(b.finish());
++};
++
++const WINGS: Record<string, WingO> = {
++  delta: { xin: 0.4, span: 3.7, rc: 4.3, tc: 0.9, sweep: 2.9, z0: -0.3, y0: -0.05, rise: 0.3, th: 0.22, tip: 'fin' },
++  wide: { xin: 0.4, span: 4.5, rc: 3.2, tc: 1.7, sweep: 0.9, z0: 0.0, y0: -0.02, rise: 0.1, th: 0.2, tip: 'fin' },
++  blade: { xin: 0.4, span: 4.4, rc: 2.8, tc: 0.45, sweep: 4.2, z0: -0.5, y0: -0.04, rise: 0.0, th: 0.16, tip: 'blade' },
++};
++
++/** Modelos procedurais temporários, em coordenadas da nave. Trocar por GLB depois mantém as mesmas chaves (modelId). */
++const BUILDERS: Record<string, () => MeshData> = {
++  'fuselage/standard': () => fuselage({ L: 9.2, w: 0.62, h: 0.4, nose: 0.62, zc: 0.1, intakes: true }),
++  'fuselage/light': () => fuselage({ L: 9.8, w: 0.5, h: 0.34, nose: 0.55, zc: 0.2, intakes: false }),
++  'wings/delta': () => wings(WINGS.delta), 'wings/wide': () => wings(WINGS.wide), 'wings/blade': () => wings(WINGS.blade),
++  'engines/ion': () => engine({ n: 1, r: 0.62, len: 2.3, gap: 0, z: -3.3 }),
++  'engines/eco': () => engine({ n: 2, r: 0.38, len: 2.0, gap: 1.0, z: -3.3 }),
++  'engines/plasma': () => engine({ n: 1, r: 0.8, len: 2.6, gap: 0, z: -3.2, fins: true }),
++  'thrusters/maneuver': () => thrusters({ x: 0.95, y: -0.12, z: -1.4, len: 1.3, r: 0.15 }),
++  'thrusters/boost': () => thrusters({ x: 1.8, y: -0.3, z: -1.8, len: 2.4, r: 0.22 }),
++  'cockpit/standard': () => cockpit([0, 0.36, 1.3], [0.34, 0.3, 1.2]),
++  'cockpit/aero': () => cockpit([0, 0.31, 1.5], [0.3, 0.22, 1.6]),
++  'reactor/compact': () => reactor({ r: 0.28, ring: false, y: 0.36, z: -1.2 }),
++  'reactor/surge': () => reactor({ r: 0.38, ring: true, y: 0.36, z: -1.2 }),
++  'equipment/stabilizer': stabilizer, 'equipment/shield': shield, 'equipment/capacitor': capacitor,
++};
++
++/** Posição de cada encaixe (os modelos já vêm em coordenadas da nave; só o equipamento 2 vai para a barriga, de cabeça para baixo). */
++const SOCKETS: Record<string, { t: Vec3; s: Vec3 }> = {
++  equipment2: { t: [0, -0.02, 0.2], s: [1, -1, 1] },
++};
++
++const cache = new Map<string, MeshData>();
++export function partMesh(modelId: string): MeshData {
++  let m = cache.get(modelId);
++  if (!m) {
++    const build = BUILDERS[modelId];
++    if (!build) throw new Error(`modelo desconhecido: ${modelId}`);
++    m = build();
++    cache.set(modelId, m);
++  }
++  return m;
++}
++export const hasModel = (modelId: string): boolean => modelId in BUILDERS;
++
++export interface Fitted { slotId: string; defId: string }
++/** Monta a nave: cada peça entra no seu encaixe. Trocar peças = trocar a lista; não existe "modelo da nave" pronto. */
++export function assembleShip(parts: readonly Fitted[]): MeshData {
++  const ms: MeshData[] = [];
++  for (const { slotId, defId } of parts) {
++    const def = getPart(defId);
++    if (!def) continue;
++    const sock = SOCKETS[slotId];
++    const m = partMesh(def.modelId);
++    ms.push(sock ? transform(m, sock.t, sock.s) : m);
++  }
++  return merge(...ms);
++}
++export const partOnly = (defId: string): MeshData => partMesh(getPart(defId)!.modelId);
+diff -ruN a/src/render/shaders.ts b/src/render/shaders.ts
+--- a/src/render/shaders.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/render/shaders.ts	2026-12-27 13:58:31.936595911 +0000
+@@ -0,0 +1,80 @@
++// GLSL ES 3.00 (WebGL 2). Cel shading com faixas de sombra, brilho, luz de contorno e linhas de painel.
++export const SHIP_VS = `#version 300 es
++layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=3) in float aMat;
++uniform mat4 uVP; uniform mat4 uModel;
++out vec3 vObj; out vec3 vN; out vec3 vW; flat out float vMat;
++void main(){ vec4 w=uModel*vec4(aPos,1.0); vW=w.xyz; vObj=aPos; vN=mat3(uModel)*aNrm; vMat=aMat; gl_Position=uVP*w; }`;
++
++export const SHIP_FS = `#version 300 es
++precision highp float;
++in vec3 vObj; in vec3 vN; in vec3 vW; flat in float vMat;
++uniform vec3 uPrimary; uniform vec3 uSecondary; uniform vec3 uDark; uniform vec3 uGlow; uniform vec3 uGlass;
++uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uRim; uniform float uPulse;
++out vec4 o;
++void main(){
++  vec3 n=normalize(vN); if(!gl_FrontFacing) n=-n;
++  int m=int(vMat+0.5);
++  vec3 base=uPrimary;
++  if(m==1) base=uSecondary; else if(m==2) base=uDark; else if(m==3) base=uGlow; else if(m==4) base=uGlass;
++  if(m<=1){
++    base=mix(base,uDark,1.0-smoothstep(-0.36,-0.28,n.y));                       // barriga escura
++    float l=abs(fract(vObj.z*0.9+vObj.x*0.15)-0.5); base*=1.0-0.28*smoothstep(0.485,0.5,l); // linhas de painel
++  }
++  float d=dot(n,normalize(uLight))*0.5+0.5;
++  float s=0.46+0.18*smoothstep(0.28,0.31,d)+0.20*smoothstep(0.52,0.55,d)+0.16*smoothstep(0.76,0.79,d);
++  vec3 col=base*s*mix(vec3(0.62,0.58,1.05),vec3(1.0,0.98,0.94),smoothstep(0.55,0.85,s));
++  vec3 V=normalize(uCam-vW); vec3 H=normalize(normalize(uLight)+V);
++  float sp=smoothstep(0.93,0.95,pow(max(dot(n,H),0.0),40.0))*0.5;
++  float rim=smoothstep(0.58,0.72,1.0-max(dot(n,V),0.0));
++  if(m==4){ col=mix(uGlass*0.45,uGlass*1.35,smoothstep(-0.2,0.9,n.y)); sp*=2.0; }
++  col+=sp+rim*uRim*0.35*step(float(m),2.5);
++  if(m==3) col=uGlow*(1.15+0.55*uPulse);
++  o=vec4(col,1.0);
++}`;
++
++export const OUTLINE_VS = `#version 300 es
++layout(location=0) in vec3 aPos; layout(location=2) in vec3 aOut;
++uniform mat4 uVP; uniform mat4 uModel; uniform vec3 uCam; uniform float uOutline;
++void main(){ vec4 w=uModel*vec4(aPos,1.0); float k=uOutline*distance(uCam,w.xyz); w.xyz+=normalize(mat3(uModel)*aOut)*k; gl_Position=uVP*w; }`;
++export const OUTLINE_FS = `#version 300 es
++precision mediump float; out vec4 o; void main(){ o=vec4(0.03,0.02,0.06,1.0); }`;
++
++export const GLOW_VS = `#version 300 es
++layout(location=4) in vec4 aGlow;
++uniform mat4 uVP; uniform mat4 uModel; uniform float uPx; uniform float uPulse;
++void main(){ vec4 c=uVP*(uModel*vec4(aGlow.xyz,1.0)); gl_Position=c; gl_PointSize=clamp(2.0*aGlow.w*uPx/max(c.w,0.1)*(1.0+0.15*uPulse),2.0,128.0); }`;
++export const GLOW_FS = `#version 300 es
++precision mediump float; uniform vec3 uGlow; out vec4 o;
++void main(){ vec2 d=gl_PointCoord*2.0-1.0; float r=dot(d,d); float a=exp(-r*3.5)*(1.0-smoothstep(0.8,1.0,r)); o=vec4(uGlow*a*1.4,a); }`;
++
++export const ENV_VS = `#version 300 es
++layout(location=0) in vec3 aPos;
++uniform mat4 uVP; out vec3 vObj;
++void main(){ vObj=aPos; gl_Position=uVP*vec4(aPos,1.0); }`;
++export const ENV_FS = `#version 300 es
++precision highp float;
++in vec3 vObj; uniform int uKind; uniform float uTime; uniform vec3 uCam; out vec4 o;
++float ring(float r,float c,float w){ return 1.0-smoothstep(w*0.5,w,abs(r-c)); }
++void main(){
++  vec3 col; float TAU=6.2832;
++  float dist=distance(uCam,vObj);
++  if(uKind==0){
++    float r=length(vObj.xz), a=atan(vObj.z,vObj.x);
++    col=vec3(0.035,0.04,0.06);
++    col+=vec3(0.03,0.032,0.045)*smoothstep(0.46,0.5,abs(fract(a*24.0/TAU)-0.5));
++    col+=vec3(0.02,0.022,0.03)*step(0.5,fract(r*0.8));
++    float g=ring(r,3.1,0.1)+ring(r,4.7,0.14)+ring(r,6.6,0.1)+ring(r,5.6,0.2)*step(0.5,fract(a*16.0/TAU));
++    col+=vec3(1.0,0.45,0.08)*g*(1.0+0.25*sin(uTime*2.0));
++    col*=1.0-smoothstep(13.0,17.0,r);
++  } else {
++    float a=atan(vObj.z,vObj.x), y=vObj.y, c=a*24.0/TAU;
++    col=vec3(0.045,0.05,0.075);
++    col+=vec3(0.03,0.032,0.05)*smoothstep(0.46,0.5,abs(fract(c)-0.5));
++    col+=vec3(0.02,0.025,0.04)*step(0.5,fract(y*0.35));
++    float st=1.0-smoothstep(0.03,0.06,abs(fract(a*12.0/TAU)-0.5));
++    col+=vec3(1.0,0.4,0.05)*st*(0.8+0.2*sin(y*0.5+uTime))*smoothstep(-1.5,1.0,y)*(1.0-smoothstep(5.0,9.0,y));
++    col*=1.0-smoothstep(6.0,16.0,y);
++  }
++  col*=exp(-dist*0.018);
++  o=vec4(col,1.0);
++}`;
+diff -ruN a/src/style.css b/src/style.css
+--- a/src/style.css	2026-12-27 13:58:31.933056306 +0000
++++ b/src/style.css	2026-12-27 13:58:31.935604905 +0000
+@@ -1,23 +1,77 @@
+-:root { color-scheme: dark; --bg: #0a0b12; --panel: #12141f; --line: #2a2e44; --red: #e0202c; --gold: #ffb81c; --cyan: #4cc9ff; --text: #e8ebf5; --mut: #8a90aa; }
++:root { color-scheme: dark; --bg: #07080f; --panel: rgba(12, 14, 26, .86); --line: #2a2e44; --red: #e0202c; --gold: #ffb81c; --cyan: #4cc9ff; --text: #e8ebf5; --mut: #8a90aa; --up: #4ade80; --dn: #ff6b6b; }
+ * { box-sizing: border-box; }
+-html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+-header { display: flex; gap: 20px; align-items: center; padding: 10px 18px; background: linear-gradient(90deg, #1a0c10, #0f1220); border-bottom: 2px solid var(--red); }
+-.brand { font: italic 900 24px/1 system-ui; letter-spacing: 1px; margin-right: auto; } .brand small { font: 12px system-ui; color: var(--mut); font-style: normal; letter-spacing: 0; }
+-.wallet { background: #1b1f33; border: 1px solid var(--gold); border-radius: 8px; padding: 4px 12px; color: var(--gold); font-weight: 700; }
+-.cols { display: grid; grid-template-columns: 240px 1fr 320px; gap: 12px; padding: 12px; }
+-@media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+-h2 { margin: 0 0 8px; font-size: 18px; font-style: italic; } h2 small { color: var(--cyan); font-size: 13px; font-style: normal; } h3 { margin: 12px 0 6px; font-size: 13px; color: var(--mut); text-transform: uppercase; letter-spacing: 1px; }
+-button, select { font: inherit; color: var(--text); background: #1c2036; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+-button { cursor: pointer; } button:hover:not(:disabled) { border-color: var(--cyan); } button:disabled { opacity: .45; cursor: not-allowed; }
+-.ship { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } .ship.sel { border-color: var(--red); box-shadow: 0 0 0 1px var(--red); } .ship.locked { opacity: .8; }
+-.ship-pick { display: flex; flex-direction: column; width: 100%; text-align: left; border: 0; border-radius: 0; background: #161a2b; } .ship-pick span { color: var(--mut); font-size: 12px; }
+-.buy { background: #3a2a08; border-color: var(--gold); color: var(--gold); } .ship .buy { width: 100%; border-radius: 0; border-width: 1px 0 0; }
+-.desc { color: var(--mut); margin: 0 0 10px; }
+-.stat { display: grid; grid-template-columns: 140px 1fr 44px; gap: 8px; align-items: center; margin: 4px 0; } .bar { height: 8px; background: #1d2136; border-radius: 4px; overflow: hidden; } .bar i { display: block; height: 100%; background: linear-gradient(90deg, #1f6fd0, var(--cyan)); } .val { text-align: right; }
+-.level { margin-top: 10px; color: var(--gold); font-weight: 700; }
+-.slot { display: grid; grid-template-columns: 110px 1fr auto; gap: 6px 8px; align-items: center; margin: 6px 0; } .slot small { grid-column: 2 / -1; color: var(--mut); } .slot select { min-width: 0; }
+-.cat .item { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; padding: 4px 6px; border-left: 3px solid var(--line); } .cat small { color: var(--mut); }
+-.r-uncommon { border-left-color: #3fb950 !important; } .r-rare { border-left-color: #3b82f6 !important; } .r-epic { border-left-color: #a855f7 !important; } .r-legendary { border-left-color: var(--gold) !important; }
+-footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 18px 24px; } .hint { color: var(--mut); } .danger { border-color: var(--red); color: #ff7b84; }
+-.warn { color: #ffb4a8; } .banner { margin: 8px 12px 0; padding: 8px 12px; background: #2a1210; border: 1px solid var(--red); border-radius: 6px; }
++html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.35 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
++#app { position: fixed; inset: 0; }
++#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; background: var(--bg); }
++.ui { position: fixed; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
++.ui > * { pointer-events: auto; }
++button { font: inherit; color: inherit; cursor: pointer; } button:disabled { cursor: not-allowed; }
++h1, h2, h3, h4, p { margin: 0; }
++
++/* barra superior */
++.top { display: flex; align-items: center; gap: 18px; padding: 8px 16px; background: linear-gradient(180deg, rgba(5,6,12,.95), rgba(5,6,12,.55)); border-bottom: 1px solid var(--line); }
++.logo { font: italic 900 26px/1 system-ui; letter-spacing: 1px; } .logo b { color: var(--red); margin-left: 4px; text-shadow: 0 0 12px rgba(224,32,44,.5); }
++.nav { display: flex; gap: 4px; margin-right: auto; overflow-x: auto; }
++.tab { position: relative; background: none; border: 0; padding: 12px 18px; font-weight: 700; letter-spacing: .5px; color: var(--mut); white-space: nowrap; transform: skewX(-12deg); }
++.tab > * { display: inline-block; transform: skewX(12deg); } .tab small { display: block; font-size: 9px; font-weight: 400; letter-spacing: 0; } .tab:disabled { opacity: .5; }
++.tab:hover:not(:disabled) { color: var(--text); } .tab.on { background: linear-gradient(180deg, #e0202c, #8f1018); color: #fff; box-shadow: 0 0 18px rgba(224,32,44,.5); }
++.wallet { border: 1px solid var(--gold); border-radius: 8px; padding: 6px 14px; color: var(--gold); font-weight: 800; background: rgba(40,28,6,.6); white-space: nowrap; }
++.banner { margin: 6px 14px 0; padding: 6px 12px; border-radius: 6px; background: #2a1210; border: 1px solid var(--red); color: #ffb4a8; }
++.view { flex: 1; min-height: 0; display: flex; flex-direction: column; pointer-events: none; }
++.view.v-shop, .view.v-settings { pointer-events: auto; overflow-y: auto; background: radial-gradient(ellipse at top, #141a30, var(--bg) 70%); }
++
++/* hangar */
++.hangar { flex: 1; min-height: 0; display: grid; grid-template-columns: 124px 1fr 330px; grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "ships stage stats" "build build build" "cta cta cta"; gap: 8px 12px; padding: 10px 14px; pointer-events: none; }
++.hangar > * { pointer-events: auto; } .hangar > .stage { pointer-events: none; }
++.ships { grid-area: ships; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
++.stage { grid-area: stage; position: relative; min-height: 120px; }
++.shiptitle { position: absolute; left: 6px; top: 0; text-shadow: 0 2px 8px #000; } .shiptitle h1 { font: italic 900 30px/1.1 system-ui; border-left: 6px solid var(--red); padding-left: 10px; } .shiptitle p { color: var(--cyan); margin-top: 2px; padding-left: 16px; } .shiptitle .warn { color: var(--gold); }
++.ship { position: relative; display: flex; flex-direction: column; align-items: center; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; } .ship img { width: 100%; aspect-ratio: 8/5; object-fit: contain; }
++.ship b { font-size: 12px; } .ship small { color: var(--mut); } .ship.sel { border-color: var(--red); box-shadow: 0 0 0 1px var(--red), 0 0 14px rgba(224,32,44,.45); } .ship.locked img { filter: grayscale(.7) brightness(.7); }
++.panel, .statspanel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
++.statspanel { grid-area: stats; align-self: start; overflow-y: auto; max-height: 100%; } h2 { font: italic 800 15px/1 system-ui; letter-spacing: 1px; margin-bottom: 8px; }
++.stat { display: grid; grid-template-columns: 118px 1fr 40px 38px; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; } .stat .lbl { color: #c9cfe6; }
++.bar { position: relative; height: 6px; background: #1b1f33; border-radius: 3px; overflow: hidden; } .bar i { position: absolute; left: 0; top: 0; height: 100%; background: linear-gradient(90deg, #1f6fd0, var(--cyan)); }
++.bar i.gain { background: var(--up); } .bar i.loss { background: var(--dn); } .val { text-align: right; } em { font-style: normal; font-size: 11px; } em.up, .up { color: var(--up); } em.dn, .dn { color: var(--dn); }
++.desc { color: var(--mut); font-size: 12px; margin: 8px 0; }
++.levelbox { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); } .lv { display: flex; justify-content: space-between; align-items: baseline; } .lv b { font: italic 900 26px/1 system-ui; color: var(--gold); } .lv span { font-size: 11px; color: var(--mut); }
++.xp { height: 6px; background: #1b1f33; border-radius: 3px; overflow: hidden; margin-top: 4px; } .xp i { display: block; height: 100%; background: linear-gradient(90deg, #f59e0b, var(--gold)); }
++
++/* personalização */
++.build { grid-area: build; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
++.cats, .subtabs { display: flex; gap: 4px; overflow-x: auto; margin-bottom: 8px; }
++.cat { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; color: var(--mut); font-weight: 700; white-space: nowrap; } .cat.on { color: #fff; border-color: var(--red); background: linear-gradient(180deg, transparent, rgba(224,32,44,.25)); }
++.buildrow { display: flex; gap: 12px; align-items: stretch; }
++.cards { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
++.card { position: relative; flex: 0 0 158px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 8px 8px; background: #11142a; border: 1px solid var(--line); border-radius: 8px; text-align: left; }
++.card img { width: 100%; aspect-ratio: 8/5; object-fit: contain; } .card b { font-size: 12px; } .card small { color: var(--mut); }
++.card.sel { border-color: var(--red); box-shadow: 0 0 0 1px var(--red), 0 0 12px rgba(224,32,44,.4); } .card.locked img { filter: grayscale(.8) brightness(.6); }
++.tag { position: absolute; top: 6px; right: 6px; font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: var(--red); } .tag.alt { background: #444a66; }
++.r-uncommon { --rc: #3fb950; } .r-rare { --rc: #3b82f6; } .r-epic { --rc: #a855f7; } .r-legendary { --rc: var(--gold); } .card[class*="r-"] { border-bottom: 3px solid var(--rc, #555b78); }
++.detail { flex: 0 0 300px; display: flex; flex-direction: column; gap: 4px; } .detail h3 { font: italic 800 18px/1.1 system-ui; }
++.chip { align-self: flex-start; font-size: 11px; padding: 1px 8px; border-radius: 10px; background: var(--rc, #555b78); color: #fff; margin: 2px 0; }
++.eff { display: flex; justify-content: space-between; font-size: 13px; } .fx { color: var(--gold); font-size: 12px; } .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; }
++.btn { background: #1c2036; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; font-weight: 700; } .btn:hover:not(:disabled) { border-color: var(--cyan); }
++.btn.primary { background: linear-gradient(180deg, #e0202c, #9a121b); border-color: #ff5560; } .btn.gold { background: linear-gradient(180deg, #ffb81c, #c98400); color: #1a1100; border-color: #ffd36b; } .btn.danger { border-color: var(--red); color: #ff7b84; } .btn:disabled { opacity: .45; }
++.cta { grid-area: cta; display: flex; align-items: center; gap: 14px; padding: 0 2px; } .tag-line { margin-right: auto; color: var(--mut); font-style: italic; }
++.go { background: linear-gradient(180deg, #ffb81c, #c98400); color: #1a1100; border: 0; border-radius: 6px; padding: 12px 34px; font: italic 900 20px/1 system-ui; transform: skewX(-12deg); } .go:disabled { filter: grayscale(.6) brightness(.7); } .soon { color: var(--mut); }
++
++/* loja e configurações */
++.page { padding: 16px 20px 40px; max-width: 1200px; width: 100%; margin: 0 auto; } .page > h2 { font-size: 22px; margin-bottom: 12px; }
++.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; } .group { margin-bottom: 18px; } .group h3 { color: var(--mut); text-transform: uppercase; letter-spacing: 1px; font-size: 12px; margin-bottom: 8px; }
++.shopcard { display: flex; flex-direction: column; gap: 4px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; } .shopcard img { width: 100%; aspect-ratio: 8/5; object-fit: contain; } .shopcard small { color: var(--mut); }
++.shopcard.part { border-bottom: 3px solid var(--rc, #555b78); } .mini { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 12px; color: var(--mut); } .mini b { color: var(--text); }
++.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; font-size: 11px; } .chips span { padding: 1px 6px; border-radius: 4px; background: #181c30; } .shopcard .btn { margin-top: auto; } .owned { display: flex; justify-content: space-between; align-items: center; color: var(--up); margin-top: auto; }
++.settings .panel { margin-bottom: 12px; } .settings h3 { margin-bottom: 8px; } .row { display: flex; flex-wrap: wrap; gap: 8px; } select { background: #1c2036; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; }
++.perf { margin: 8px 0 0; padding: 8px; background: #0a0c18; border-radius: 6px; color: #9fe3ff; font-size: 12px; white-space: pre-wrap; }
++.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 20; padding: 10px 18px; border-radius: 8px; background: #12301c; border: 1px solid var(--up); box-shadow: 0 6px 24px #000a; } .toast.err { background: #3a1214; border-color: var(--red); }
++
++/* celular e telas estreitas: o 3D fica no topo, os painéis rolam por baixo */
++@media (max-width: 900px) {
++  .top { gap: 8px; padding: 6px 10px; } .logo { font-size: 20px; } .tab { padding: 8px 10px; font-size: 12px; }
++  .view.v-hangar { overflow-y: auto; }
++  .hangar { display: flex; flex-direction: column; flex: none; padding: 8px 10px 24px; gap: 8px; }
++  .stage { flex: 0 0 40vh; order: 0; } .ships { flex-direction: row; order: 1; overflow-x: auto; } .ship { flex: 0 0 96px; }
++  .statspanel { order: 2; max-height: none; } .build { order: 3; } .cta { order: 4; flex-wrap: wrap; }
++  .buildrow { flex-direction: column; } .detail { flex: none; } .stat { grid-template-columns: 100px 1fr 36px 34px; }
++}
+diff -ruN a/src/ui/app.ts b/src/ui/app.ts
+--- a/src/ui/app.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/app.ts	2026-12-27 13:58:31.936430828 +0000
+@@ -0,0 +1,66 @@
++import type { GameStore } from '../core/gameStore';
++import { getShip } from '../data/catalog';
++import { toPalette } from '../render/drawer';
++import { HangarRenderer } from '../render/hangar';
++import { assembleShip } from '../render/models';
++import type { Ctx, UiState } from './ctx';
++import { fmt, h } from './dom';
++import { hangarView } from './hangarView';
++import { settingsView } from './settingsView';
++import { shipView, signature } from './shipView';
++import { shopView } from './shopView';
++import { Thumbs } from './thumbs';
++
++const TABS: { id: UiState['tab'] | null; label: string; soon?: string }[] = [
++  { id: 'hangar', label: 'HANGAR' }, { id: null, label: 'CORRIDA', soon: 'Etapa 3' }, { id: null, label: 'PERSONALIZAÇÃO', soon: 'Pintura e adesivos: próxima fase' },
++  { id: 'shop', label: 'LOJA' }, { id: 'settings', label: 'CONFIGURAÇÕES' },
++];
++
++export function mountApp(root: HTMLElement, game: GameStore, persistent: boolean): void {
++  const canvas = h('canvas', { id: 'gl' }), ui = h('div', { class: 'ui' });
++  root.append(canvas, ui);
++  let renderer: HangarRenderer | null = null, thumbs: Thumbs | null = null, glError = '';
++  try { renderer = new HangarRenderer(canvas); thumbs = new Thumbs(); } catch (e) { glError = e instanceof Error ? e.message : String(e); console.error(e); renderer = null; thumbs = null; }
++  const state: UiState = { tab: 'hangar', category: 'fuselage', sel: null, shopTab: 'ships' };
++  let stage: HTMLElement | null = null, lastSig = '', toastEl: HTMLElement | null = null, toastT = 0;
++
++  const toast = (msg: string, kind: 'ok' | 'err' = 'ok'): void => {
++    toastEl?.remove(); clearTimeout(toastT);
++    toastEl = h('div', { class: `toast ${kind}`, role: 'status' }, msg); document.body.append(toastEl);
++    toastT = window.setTimeout(() => toastEl?.remove(), 2800);
++  };
++  const ctx: Ctx = { game, ui: state, thumbs, renderer, persistent, toast, rerender: () => render() };
++
++  function render(): void {
++    const s = game.state;
++    const nav = h('nav', { class: 'nav' }, ...TABS.map((t) => h('button', { class: `tab${t.id === state.tab ? ' on' : ''}`, 'data-tab': t.id ?? t.label, disabled: !t.id, title: t.soon ?? '', onclick: () => { if (t.id) { state.tab = t.id; render(); } } }, t.label, t.soon && h('small', {}, 'em breve'))));
++    const top = h('header', { class: 'top' }, h('div', { class: 'logo' }, h('span', {}, 'STAR'), h('b', {}, 'RUSH')), nav,
++      h('div', { class: 'wallet', id: 'credits', title: `Piloto Nv ${s.player.level}` }, `⬡ ${fmt(s.player.credits)}`));
++    let view: HTMLElement;
++    stage = null;
++    if (state.tab === 'hangar') { const hv = hangarView(ctx); view = hv.el; stage = hv.stage; }
++    else if (state.tab === 'shop') view = shopView(ctx);
++    else view = settingsView(ctx);
++    ui.replaceChildren(...[top, glError && h('div', { class: 'banner err' }, `⚠ ${glError} As miniaturas e o hangar 3D não funcionarão.`),
++      !persistent && h('div', { class: 'banner err' }, '⚠ Armazenamento do navegador indisponível: o progresso NÃO será salvo.'), h('main', { class: `view v-${state.tab}` }, view)].filter((x): x is HTMLElement => !!x));
++    ui.classList.toggle('hangar-on', state.tab === 'hangar');
++    sync();
++  }
++
++  function sync(): void {
++    const r = renderer;
++    if (!r) return;
++    const show = state.tab === 'hangar';
++    canvas.style.display = show ? 'block' : 'none';
++    r.setActive(show);
++    if (!show) return;
++    try {
++      r.setStage(stage); r.setQuality(game.state.settings.quality);
++      const v = shipView(game.state, game.state.selectedShipId), sig = signature(v);
++      if (sig !== lastSig) { r.setShip(assembleShip(v.fitted), toPalette(getShip(v.def.id)!.palette)); lastSig = sig; }
++    } catch (e) { console.error(e); toast('Erro ao montar a nave 3D (veja o console).', 'err'); }
++  }
++
++  game.subscribe(() => render());
++  render();
++}
+diff -ruN a/src/ui/bench.ts b/src/ui/bench.ts
+--- a/src/ui/bench.ts	2026-12-27 13:58:31.933169167 +0000
++++ b/src/ui/bench.ts	1970-01-01 00:00:00.000000000 +0000
+@@ -1,139 +0,0 @@
+-import type { GameStore } from '../core/gameStore';
+-import { STATS, CATEGORIES, type Result } from '../core/types';
+-import { BALANCE, partMaxLevel, upgradeCost } from '../data/balance';
+-import { allParts, allShips, getPart, getShip } from '../data/catalog';
+-import { CATEGORY_LABEL, CLASS_LABEL, RARITY_LABEL, STAT_LABEL } from '../data/labels';
+-import { addCredits, addPlayerXp, addShipXp, buyPart, buyShip, equipPart, selectShip, unequipPart, upgradePart } from '../progression/commands';
+-import { createNewGame, equippedParts, loadoutIssues, partInstance, partUsage, shipStats, type GameState } from '../progression/state';
+-import { exportSave, importSave } from '../save/schema';
+-import { statSources } from '../ships/stats';
+-
+-type Child = Node | string | null | undefined | false;
+-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
+-  const el = document.createElement(tag);
+-  for (const [k, v] of Object.entries(props)) {
+-    if (k === 'class') el.className = String(v);
+-    else if (k.startsWith('on')) (el as unknown as Record<string, unknown>)[k] = v;
+-    else if (v === true) el.setAttribute(k, '');
+-    else if (v !== false && v != null) el.setAttribute(k, String(v));
+-  }
+-  for (const c of kids) if (c) el.append(c);
+-  return el;
+-}
+-const fmt = (n: number): string => n.toLocaleString('pt-BR');
+-
+-/** Bancada de testes da etapa 1: usa os sistemas reais (montagem, atributos, loja, salvamento). O hangar 3D substitui esta tela na etapa 2. */
+-export function mountBench(root: HTMLElement, game: GameStore, persistent: boolean): void {
+-  let msg = '';
+-  const exec = (cmd: (s: GameState) => Result<GameState>): void => {
+-    const r = game.run(cmd);
+-    msg = r.ok ? '' : r.message;
+-    if (!r.ok) render();
+-  };
+-
+-  function shipsPanel(s: GameState): HTMLElement {
+-    return h('section', { class: 'panel ships' }, h('h2', {}, 'Naves'), ...allShips().map((def) => {
+-      const st = s.ships[def.id];
+-      const locked = !st.owned;
+-      const canBuy = locked && s.player.level >= def.requiredPlayerLevel && s.player.credits >= def.price;
+-      return h('div', { class: `ship${def.id === s.selectedShipId ? ' sel' : ''}${locked ? ' locked' : ''}`, 'data-ship': def.id },
+-        h('button', { class: 'ship-pick', onclick: () => exec((x) => selectShip(x, def.id)) },
+-          h('b', {}, def.name), h('span', {}, `${CLASS_LABEL[def.class]} · ${locked ? '🔒' : `Nv ${st.level}`}`)),
+-        locked && h('button', { class: 'buy', 'data-buy-ship': def.id, disabled: !canBuy,
+-          title: s.player.level < def.requiredPlayerLevel ? `Requer piloto Nv ${def.requiredPlayerLevel}` : '', onclick: () => exec((x) => buyShip(x, def.id)) },
+-          `Comprar ⬡ ${fmt(def.price)}`));
+-    }));
+-  }
+-
+-  function centerPanel(s: GameState): HTMLElement {
+-    const ship = getShip(s.selectedShipId)!;
+-    const st = s.ships[ship.id];
+-    const stats = shipStats(s, ship.id);
+-    const eq = equippedParts(s, ship.id);
+-    const issues = loadoutIssues(s, ship.id);
+-    const need = BALANCE.shipXpToNext(st.level);
+-    return h('section', { class: 'panel center' },
+-      h('h2', {}, ship.name, h('small', {}, ` ${CLASS_LABEL[ship.class]}`)),
+-      h('p', { class: 'desc' }, ship.description),
+-      h('div', { class: 'stats' }, ...STATS.map((k) => h('div', { class: 'stat', 'data-stat': k,
+-          title: [`base ${ship.base[k]}`, ...statSources(eq, k).map((x) => `${x.name} ${x.value > 0 ? '+' : ''}${x.value}`)].join('\n') },
+-        h('span', {}, STAT_LABEL[k]), h('span', { class: 'bar' }, h('i', { style: `width:${(stats[k] / BALANCE.statMax) * 100}%` })), h('b', { class: 'val' }, String(stats[k]))))),
+-      h('div', { class: 'level' }, `Nível da nave: Lv ${st.level} · ${st.xp}/${need} XP`),
+-      issues.length > 0 && h('p', { class: 'warn' }, `⚠ Não pode correr: ${issues.join(', ')}`),
+-      h('h3', {}, 'Montagem'),
+-      ...ship.slots.map((slot) => {
+-        const uid = st.loadout[slot.id];
+-        const inst = uid ? partInstance(s, uid) : undefined;
+-        const def = inst && getPart(inst.defId);
+-        const cost = inst && def ? upgradeCost(def, inst.level) : 0;
+-        const maxed = !!inst && !!def && inst.level >= partMaxLevel(def.rarity);
+-        const options = [h('option', { value: '' }, '— vazio —')];
+-        for (const p of s.parts) {
+-          const pd = getPart(p.defId);
+-          if (!pd || pd.category !== slot.category) continue;
+-          const use = partUsage(s, p.uid);
+-          const elsewhere = !!use && use.shipId !== ship.id;
+-          options.push(h('option', { value: p.uid, selected: p.uid === uid, disabled: elsewhere },
+-            `${pd.name} · ${RARITY_LABEL[pd.rarity]} · Nv ${p.level}${elsewhere ? ` (em ${getShip(use!.shipId)?.name})` : ''}`));
+-        }
+-        return h('div', { class: `slot${slot.required ? ' req' : ''}`, 'data-slot': slot.id },
+-          h('label', {}, slot.label, slot.required ? ' *' : ''),
+-          h('select', { onchange: (e: Event) => {
+-            const v = (e.target as HTMLSelectElement).value;
+-            exec((x) => (v ? equipPart(x, ship.id, slot.id, v) : unequipPart(x, ship.id, slot.id)));
+-          } }, ...options),
+-          h('button', { class: 'up', 'data-up': slot.id, disabled: !inst || maxed || s.player.credits < cost, onclick: () => uid && exec((x) => upgradePart(x, uid)) },
+-            !inst ? 'Melhorar' : maxed ? 'Nível máx.' : `Melhorar ⬡ ${fmt(cost)}`),
+-          def && h('small', {}, def.description));
+-      }));
+-  }
+-
+-  function shopPanel(s: GameState): HTMLElement {
+-    return h('section', { class: 'panel shop' }, h('h2', {}, 'Loja de peças'), ...CATEGORIES.map((cat) => h('div', { class: 'cat' },
+-      h('h3', {}, CATEGORY_LABEL[cat]),
+-      ...allParts().filter((p) => p.category === cat).map((p) => {
+-        const lvl = s.player.level < p.requiredPlayerLevel;
+-        const owned = s.parts.filter((x) => x.defId === p.id).length;
+-        return h('div', { class: `item r-${p.rarity}`, 'data-part': p.id },
+-          h('span', {}, `${p.name} `, h('small', {}, `${RARITY_LABEL[p.rarity]}${owned ? ` · você tem ${owned}` : ''}`)),
+-          h('button', { class: 'buy', 'data-buy': p.id, disabled: lvl || s.player.credits < p.price, title: lvl ? `Requer piloto Nv ${p.requiredPlayerLevel}` : '', onclick: () => exec((x) => buyPart(x, p.id)) },
+-            lvl ? `🔒 Nv ${p.requiredPlayerLevel}` : `⬡ ${fmt(p.price)}`));
+-      }))));
+-  }
+-
+-  function tools(s: GameState): HTMLElement {
+-    const file = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: async (e: Event) => {
+-      const f = (e.target as HTMLInputElement).files?.[0];
+-      if (!f) return;
+-      const imp = importSave(await f.text());
+-      if (imp) { game.replace(imp); msg = ''; } else { msg = 'Arquivo de save inválido.'; render(); }
+-    } });
+-    return h('footer', {},
+-      h('span', { class: 'hint' }, 'Ferramentas de teste:'),
+-      h('button', { onclick: () => exec((x) => addCredits(x, 1000)) }, '+1000 créditos'),
+-      h('button', { onclick: () => exec((x) => addShipXp(x, s.selectedShipId, 100)) }, '+100 XP nave'),
+-      h('button', { onclick: () => exec((x) => addPlayerXp(x, 400)) }, '+400 XP piloto'),
+-      h('button', { onclick: () => {
+-        const a = h('a', { href: URL.createObjectURL(new Blob([exportSave(s)], { type: 'application/json' })), download: 'star-rush-save.json' });
+-        a.click(); URL.revokeObjectURL(a.href);
+-      } }, 'Exportar save'),
+-      h('button', { onclick: () => file.click() }, 'Importar save'), file,
+-      h('button', { class: 'danger', onclick: () => { if (confirm('Apagar todo o progresso?')) game.replace(createNewGame()); } }, 'Zerar progresso'));
+-  }
+-
+-  function render(): void {
+-    const s = game.state;
+-    const parts: Child[] = [
+-      h('header', {}, h('div', { class: 'brand' }, 'STAR RUSH', h('small', {}, ' bancada · etapa 1')),
+-        h('div', { class: 'pilot' }, `Piloto Nv ${s.player.level} · ${s.player.xp}/${BALANCE.playerXpToNext(s.player.level)} XP`),
+-        h('div', { class: 'wallet', id: 'credits' }, `⬡ ${fmt(s.player.credits)}`)),
+-      !persistent && h('div', { class: 'warn banner' }, '⚠ O armazenamento do navegador está indisponível: o progresso NÃO será salvo.'),
+-      msg && h('div', { class: 'warn banner', id: 'msg' }, msg),
+-      h('main', { class: 'cols' }, shipsPanel(s), centerPanel(s), shopPanel(s)),
+-      tools(s)];
+-    root.replaceChildren(...parts.filter((c): c is Node | string => !!c));
+-  }
+-
+-  game.subscribe(render);
+-  render();
+-}
+diff -ruN a/src/ui/ctx.ts b/src/ui/ctx.ts
+--- a/src/ui/ctx.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/ctx.ts	2026-12-27 13:58:31.936400025 +0000
+@@ -0,0 +1,17 @@
++import type { GameStore } from '../core/gameStore';
++import type { Category, Result } from '../core/types';
++import type { HangarRenderer } from '../render/hangar';
++import type { GameState } from '../progression/state';
++import type { Thumbs } from './thumbs';
++
++export interface UiState { tab: 'hangar' | 'shop' | 'settings'; category: Category; sel: string | null; shopTab: 'ships' | 'parts' }
++export interface Ctx {
++  game: GameStore; ui: UiState; thumbs: Thumbs | null; renderer: HangarRenderer | null; persistent: boolean;
++  toast: (msg: string, kind?: 'ok' | 'err') => void; rerender: () => void;
++}
++/** Executa um comando do jogo; erro vira aviso na tela (nada falha em silêncio). */
++export function exec(c: Ctx, cmd: (s: GameState) => Result<GameState>, okMsg?: string): boolean {
++  const r = c.game.run(cmd);
++  if (!r.ok) c.toast(r.message, 'err'); else if (okMsg) c.toast(okMsg, 'ok');
++  return r.ok;
++}
+diff -ruN a/src/ui/dom.ts b/src/ui/dom.ts
+--- a/src/ui/dom.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/dom.ts	2026-12-27 13:58:31.936380100 +0000
+@@ -0,0 +1,13 @@
++export type Child = Node | string | null | undefined | false;
++export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
++  const el = document.createElement(tag);
++  for (const [k, v] of Object.entries(props)) {
++    if (k === 'class') el.className = String(v);
++    else if (k.startsWith('on')) (el as unknown as Record<string, unknown>)[k] = v;
++    else if (v === true) el.setAttribute(k, '');
++    else if (v !== false && v != null) el.setAttribute(k, String(v));
++  }
++  for (const c of kids) if (c) el.append(c);
++  return el;
++}
++export const fmt = (n: number): string => n.toLocaleString('pt-BR');
+diff -ruN a/src/ui/hangarView.ts b/src/ui/hangarView.ts
+--- a/src/ui/hangarView.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/hangarView.ts	2026-12-27 13:58:31.936406512 +0000
+@@ -0,0 +1,97 @@
++import { CATEGORIES, RARITIES, STATS, type Category, type StatBlock, type StatKey } from '../core/types';
++import { BALANCE, partMaxLevel, upgradeCost } from '../data/balance';
++import { allParts, allShips, getPart, getShip } from '../data/catalog';
++import { CATEGORY_LABEL, CLASS_LABEL, RARITY_LABEL, STAT_LABEL } from '../data/labels';
++import { buyPart, equipPart, selectShip, unequipPart, upgradePart } from '../progression/commands';
++import { partUsage, type GameState } from '../progression/state';
++import { computeStats, partContribution, statSources } from '../ships/stats';
++import { fmt, h, type Child } from './dom';
++import { exec, type Ctx } from './ctx';
++import { shipView, toEquipped, viewStats, withPart } from './shipView';
++
++interface Entry { key: string; defId: string; uid: string | null; level: number; here: boolean; elsewhere: string | null }
++
++function entries(s: GameState, shipId: string, cat: Category): Entry[] {
++  const out: Entry[] = [], owned = s.parts.filter((p) => getPart(p.defId)?.category === cat);
++  for (const p of owned) {
++    const u = partUsage(s, p.uid);
++    out.push({ key: `i:${p.uid}`, defId: p.defId, uid: p.uid, level: p.level, here: !!u && u.shipId === shipId, elsewhere: u && u.shipId !== shipId ? getShip(u.shipId)?.name ?? u.shipId : null });
++  }
++  const have = new Set(owned.map((p) => p.defId));
++  for (const d of allParts()) if (d.category === cat && !have.has(d.id)) out.push({ key: `d:${d.id}`, defId: d.id, uid: null, level: 1, here: false, elsewhere: null });
++  const rar = (e: Entry): number => RARITIES.indexOf(getPart(e.defId)!.rarity);
++  return out.sort((a, b) => Number(b.here) - Number(a.here) || Number(!!b.uid) - Number(!!a.uid) || rar(a) - rar(b));
++}
++
++export function hangarView(c: Ctx): { el: HTMLElement; stage: HTMLElement } {
++  const s = c.game.state, def = getShip(s.selectedShipId)!, v = shipView(s, def.id), stats = viewStats(v), cat = c.ui.category;
++  const list = entries(s, def.id, cat);
++  if (!list.some((e) => e.key === c.ui.sel)) c.ui.sel = (list.find((e) => e.here) ?? list[0])?.key ?? null;
++  const sel = list.find((e) => e.key === c.ui.sel) ?? null, selDef = sel ? getPart(sel.defId)! : null;
++  const slots = def.slots.filter((x) => x.category === cat), target = slots.find((x) => !v.st.loadout[x.id]) ?? slots[0];
++  const preview: StatBlock | null = sel && selDef && v.owned && !sel.here && target ? computeStats(def, v.st.level, toEquipped(withPart(v, target.id, sel.defId, sel.level))) : null;
++  const eq = toEquipped(v.fitted), need = BALANCE.shipXpToNext(v.st.level);
++
++  const statRow = (k: StatKey): HTMLElement => {
++    const d = preview ? preview[k] - stats[k] : 0;
++    return h('div', { class: 'stat', 'data-stat': k, title: [`base ${def.base[k]}`, ...statSources(eq, k).map((x) => `${x.name} ${x.value > 0 ? '+' : ''}${x.value}`)].join('\n') },
++      h('span', { class: 'lbl' }, STAT_LABEL[k]),
++      h('span', { class: 'bar' }, h('i', { style: `width:${stats[k] / 10}%` }),
++        d > 0 && h('i', { class: 'gain', style: `left:${stats[k] / 10}%;width:${d / 10}%` }), d < 0 && h('i', { class: 'loss', style: `left:${(stats[k] + d) / 10}%;width:${-d / 10}%` })),
++      h('b', { class: 'val' }, String(stats[k])), d !== 0 && h('em', { class: d > 0 ? 'up' : 'dn' }, `${d > 0 ? '+' : ''}${d}`));
++  };
++
++  const ships = h('aside', { class: 'ships' }, ...allShips().map((sd) => {
++    const sv = shipView(s, sd.id);
++    return h('button', { class: `ship${sd.id === def.id ? ' sel' : ''}${sv.owned ? '' : ' locked'}`, 'data-ship': sd.id, onclick: () => exec(c, (x) => selectShip(x, sd.id)) },
++      h('img', { src: c.thumbs?.ship(sv) || null, alt: '' }), h('b', {}, sd.name), h('small', {}, sv.owned ? `Nv ${sv.st.level}` : '🔒 Loja'));
++  }));
++
++  const stage = h('div', { class: 'stage' }, h('div', { class: 'shiptitle' }, h('h1', {}, def.name), h('p', {}, `Classe: ${CLASS_LABEL[def.class]}`),
++    !v.owned && h('p', { class: 'warn' }, `🔒 Prévia — compre na Loja (⬡ ${fmt(def.price)}${s.player.level < def.requiredPlayerLevel ? `, piloto Nv ${def.requiredPlayerLevel}` : ''})`)));
++
++  const statsPanel = h('aside', { class: 'panel statspanel' }, h('h2', {}, 'ESTATÍSTICAS'), ...STATS.map(statRow), h('p', { class: 'desc' }, def.description),
++    h('div', { class: 'levelbox' }, h('small', {}, 'Nível da Nave'), h('div', { class: 'lv' }, h('b', {}, `Lv. ${v.st.level}`), h('span', {}, `${v.st.xp} / ${need} EXP`)),
++      h('div', { class: 'xp' }, h('i', { style: `width:${Math.min(100, (v.st.xp / need) * 100)}%` }))));
++
++  // ---- barra de personalização
++  const tabs = h('div', { class: 'cats' }, ...CATEGORIES.map((k) => h('button', { class: `cat${k === cat ? ' on' : ''}`, 'data-cat': k, onclick: () => { c.ui.category = k; c.ui.sel = null; c.rerender(); } }, CATEGORY_LABEL[k])));
++  const cards = h('div', { class: 'cards' }, ...list.map((e) => {
++    const pd = getPart(e.defId)!, locked = !e.uid && s.player.level < pd.requiredPlayerLevel;
++    return h('button', { class: `card r-${pd.rarity}${e.key === c.ui.sel ? ' sel' : ''}${e.here ? ' eq' : ''}${locked ? ' locked' : ''}`, 'data-card': e.key, onclick: () => { c.ui.sel = e.key; c.rerender(); } },
++      h('img', { src: c.thumbs?.part(e.defId, def) || null, alt: '' }), h('b', {}, pd.name),
++      h('small', {}, e.uid ? `Nv ${e.level}` : locked ? `🔒 Piloto Nv ${pd.requiredPlayerLevel}` : `⬡ ${fmt(pd.price)}`),
++      e.here && h('span', { class: 'tag' }, 'EQUIPADA'), e.elsewhere && h('span', { class: 'tag alt' }, e.elsewhere));
++  }));
++
++  let detail: HTMLElement = h('aside', { class: 'panel detail' }, h('p', { class: 'desc' }, 'Sem peças nesta categoria.'));
++  if (sel && selDef) {
++    const max = partMaxLevel(selDef.rarity), cost = sel.uid ? upgradeCost(selDef, sel.level) : 0;
++    const cur = slots.find((x) => sel.uid && v.st.loadout[x.id] === sel.uid);
++    const acts: Child[] = [];
++    if (sel.uid) {
++      if (sel.here) {
++        acts.push(h('button', { class: 'btn', disabled: true }, 'Equipada ✓'));
++        if (cur && !cur.required) acts.push(h('button', { class: 'btn', 'data-act': 'unequip', onclick: () => exec(c, (x) => unequipPart(x, def.id, cur.id)) }, 'Desequipar'));
++      } else if (sel.elsewhere) acts.push(h('button', { class: 'btn', disabled: true }, `Em uso: ${sel.elsewhere}`));
++      else if (!v.owned) acts.push(h('button', { class: 'btn', disabled: true }, 'Nave bloqueada'));
++      else for (const sl of slots) acts.push(h('button', { class: 'btn primary', 'data-act': 'equip', onclick: () => exec(c, (x) => equipPart(x, def.id, sl.id, sel.uid!), 'Peça equipada') }, slots.length > 1 ? `Equipar (${sl.label})` : 'Equipar'));
++      acts.push(h('button', { class: 'btn gold', 'data-act': 'upgrade', disabled: sel.level >= max || s.player.credits < cost, onclick: () => exec(c, (x) => upgradePart(x, sel.uid!), 'Peça melhorada') },
++        sel.level >= max ? 'Nível máximo' : `Melhorar ⬡ ${fmt(cost)}`));
++    } else {
++      const lock = s.player.level < selDef.requiredPlayerLevel;
++      acts.push(h('button', { class: 'btn gold', 'data-act': 'buy', disabled: lock || s.player.credits < selDef.price, title: lock ? `Requer piloto Nv ${selDef.requiredPlayerLevel}` : '',
++        onclick: () => { if (exec(c, (x) => buyPart(x, selDef.id), 'Peça comprada')) c.ui.sel = `i:${c.game.state.parts.at(-1)!.uid}`; c.rerender(); } },
++        lock ? `🔒 Piloto Nv ${selDef.requiredPlayerLevel}` : `Comprar ⬡ ${fmt(selDef.price)}`));
++    }
++    detail = h('aside', { class: 'panel detail' }, h('h3', {}, selDef.name), h('div', { class: `chip r-${selDef.rarity}` }, `${RARITY_LABEL[selDef.rarity]} · Nv ${sel.level}/${max}`),
++      h('p', { class: 'desc' }, selDef.description),
++      ...STATS.filter((k) => selDef.profile[k]).map((k) => { const val = Math.round(partContribution(selDef, sel.level)[k]); return h('div', { class: `eff ${val > 0 ? 'up' : 'dn'}` }, h('span', {}, STAT_LABEL[k]), h('b', {}, `${val > 0 ? '+' : ''}${val}`)); }),
++      selDef.effect && h('p', { class: 'fx' }, `✦ ${selDef.effect.description}`), h('div', { class: 'acts' }, ...acts));
++  }
++
++  const build = h('section', { class: 'build' }, tabs, h('div', { class: 'buildrow' }, cards, detail));
++  const cta = h('footer', { class: 'cta' }, h('span', { class: 'tag-line' }, 'Personalize sua nave e leve-a à vitória!'),
++    h('button', { class: 'go', disabled: true, title: 'A corrida chega na etapa 3' }, 'INICIAR CORRIDA ▸'), h('small', { class: 'soon' }, 'corrida: etapa 3'));
++  return { el: h('div', { class: 'hangar' }, ships, stage, statsPanel, build, cta), stage };
++}
+diff -ruN a/src/ui/settingsView.ts b/src/ui/settingsView.ts
+--- a/src/ui/settingsView.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/settingsView.ts	2026-12-27 13:58:31.936424360 +0000
+@@ -0,0 +1,38 @@
++import { createNewGame } from '../progression/state';
++import { addCredits, addPlayerXp, addShipXp, setQuality } from '../progression/commands';
++import { exportSave, importSave } from '../save/schema';
++import type { Quality } from '../progression/state';
++import { exec, type Ctx } from './ctx';
++import { h } from './dom';
++
++const QUALITY: Record<Quality, string> = { auto: 'Automática (recomendado)', low: 'Baixa (economiza bateria)', medium: 'Média', high: 'Alta' };
++
++export function settingsView(c: Ctx): HTMLElement {
++  const s = c.game.state, r = c.renderer;
++  const perf = h('pre', { class: 'perf' });
++  const upd = (): void => {
++    perf.textContent = r ? `GPU: ${r.stats.gpu}\nFPS: ${r.stats.fps}   escala de resolução: ${r.stats.scale}   triângulos da nave: ${r.stats.tris}\nArmazenamento: ${c.persistent ? 'IndexedDB (progresso salvo)' : 'indisponível — o progresso NÃO é salvo'}` : 'WebGL 2 indisponível neste dispositivo.';
++  };
++  upd();
++  const iv = setInterval(() => { if (!perf.isConnected) clearInterval(iv); else upd(); }, 500);
++  const file = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: async (e: Event) => {
++    const f = (e.target as HTMLInputElement).files?.[0];
++    if (!f) return;
++    const imp = importSave(await f.text());
++    if (imp) { c.game.replace(imp); c.toast('Save importado', 'ok'); } else c.toast('Arquivo de save inválido.', 'err');
++  } });
++  return h('div', { class: 'page settings' }, h('h2', {}, 'CONFIGURAÇÕES'),
++    h('section', { class: 'panel' }, h('h3', {}, 'Gráficos'),
++      h('label', {}, 'Qualidade ', h('select', { id: 'quality', onchange: (e: Event) => exec(c, (x) => setQuality(x, (e.target as HTMLSelectElement).value as Quality)) },
++        ...(Object.keys(QUALITY) as Quality[]).map((q) => h('option', { value: q, selected: q === s.settings.quality }, QUALITY[q])))),
++      h('p', { class: 'desc' }, 'Na automática a resolução se ajusta sozinha para manter a fluidez. A renderização só roda na tela do Hangar.'), perf),
++    h('section', { class: 'panel' }, h('h3', {}, 'Ferramentas de teste'),
++      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => exec(c, (x) => addCredits(x, 1000), '+1000 créditos') }, '+1000 créditos'),
++        h('button', { class: 'btn', onclick: () => exec(c, (x) => addCredits(x, 10000), '+10000 créditos') }, '+10000 créditos'),
++        h('button', { class: 'btn', onclick: () => exec(c, (x) => addShipXp(x, s.selectedShipId, 100), '+100 XP na nave') }, '+100 XP nave'),
++        h('button', { class: 'btn', onclick: () => exec(c, (x) => addPlayerXp(x, 400), '+400 XP de piloto') }, '+400 XP piloto'))),
++    h('section', { class: 'panel' }, h('h3', {}, 'Salvamento'),
++      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([exportSave(s)], { type: 'application/json' })), download: 'star-rush-save.json' }); a.click(); URL.revokeObjectURL(a.href); } }, 'Exportar save'),
++        h('button', { class: 'btn', onclick: () => file.click() }, 'Importar save'), file,
++        h('button', { class: 'btn danger', onclick: () => { if (confirm('Apagar todo o progresso?')) { c.game.replace(createNewGame()); c.toast('Progresso apagado', 'ok'); } } }, 'Zerar progresso'))));
++}
+diff -ruN a/src/ui/shipView.ts b/src/ui/shipView.ts
+--- a/src/ui/shipView.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/shipView.ts	2026-12-27 13:58:31.936388126 +0000
+@@ -0,0 +1,24 @@
++import { getPart, getShip } from '../data/catalog';
++import type { ShipDef } from '../data/schema';
++import { partInstance, type GameState, type ShipState } from '../progression/state';
++import { computeStats, type EquippedPart } from '../ships/stats';
++import type { StatBlock } from '../core/types';
++
++export interface Fit { slotId: string; defId: string; level: number; uid: string | null }
++export interface ShipView { def: ShipDef; st: ShipState; owned: boolean; fitted: Fit[] }
++
++/** O que mostrar de uma nave: a montagem real (se é sua) ou a montagem padrão (prévia de uma nave ainda bloqueada). */
++export function shipView(s: GameState, shipId: string): ShipView {
++  const def = getShip(shipId)!, st = s.ships[shipId], fitted: Fit[] = [];
++  if (st.owned) {
++    for (const slot of def.slots) {
++      const uid = st.loadout[slot.id], inst = uid ? partInstance(s, uid) : undefined;
++      if (uid && inst) fitted.push({ slotId: slot.id, defId: inst.defId, level: inst.level, uid });
++    }
++  } else for (const [slotId, defId] of Object.entries(def.defaultLoadout)) fitted.push({ slotId, defId, level: 1, uid: null });
++  return { def, st, owned: st.owned, fitted };
++}
++export const toEquipped = (f: readonly Fit[]): EquippedPart[] => f.flatMap((x) => { const d = getPart(x.defId); return d ? [{ def: d, level: x.level }] : []; });
++export const viewStats = (v: ShipView): StatBlock => computeStats(v.def, v.st.level, toEquipped(v.fitted));
++export const withPart = (v: ShipView, slotId: string, defId: string, level: number): Fit[] => [...v.fitted.filter((f) => f.slotId !== slotId), { slotId, defId, level, uid: null }];
++export const signature = (v: ShipView): string => `${v.def.id}|${v.fitted.map((f) => `${f.slotId}:${f.defId}`).join(',')}`;
+diff -ruN a/src/ui/shopView.ts b/src/ui/shopView.ts
+--- a/src/ui/shopView.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/shopView.ts	2026-12-27 13:58:31.936415234 +0000
+@@ -0,0 +1,36 @@
++import { CATEGORIES, STATS } from '../core/types';
++import { allParts, allShips, getPart } from '../data/catalog';
++import { CATEGORY_LABEL, CLASS_LABEL, RARITY_LABEL, STAT_LABEL } from '../data/labels';
++import { buyPart, buyShip, selectShip } from '../progression/commands';
++import { partContribution } from '../ships/stats';
++import { exec, type Ctx } from './ctx';
++import { fmt, h } from './dom';
++import { shipView, viewStats } from './shipView';
++
++export function shopView(c: Ctx): HTMLElement {
++  const s = c.game.state, tab = c.ui.shopTab;
++  const sw = h('div', { class: 'subtabs' }, ...(['ships', 'parts'] as const).map((k) => h('button', { class: `cat${tab === k ? ' on' : ''}`, 'data-shop': k, onclick: () => { c.ui.shopTab = k; c.rerender(); } }, k === 'ships' ? 'Naves prontas' : 'Peças de modificação')));
++
++  const shipCards = allShips().map((d) => {
++    const v = shipView(s, d.id), st = viewStats(v), lock = s.player.level < d.requiredPlayerLevel;
++    return h('article', { class: 'shopcard ship', 'data-shop-ship': d.id },
++      h('img', { src: c.thumbs?.ship(v) || null, alt: '' }), h('h3', {}, d.name), h('small', {}, `Classe ${CLASS_LABEL[d.class]}`),
++      h('div', { class: 'mini' }, ...(['topSpeed', 'handling', 'durability', 'turbo'] as const).map((k) => h('span', {}, `${STAT_LABEL[k]} `, h('b', {}, String(st[k]))))),
++      v.owned ? h('div', { class: 'owned' }, 'Na sua garagem', h('button', { class: 'btn', onclick: () => { exec(c, (x) => selectShip(x, d.id)); c.ui.tab = 'hangar'; c.rerender(); } }, 'Ver no hangar'))
++        : h('button', { class: 'btn gold', 'data-buy-ship': d.id, disabled: lock || s.player.credits < d.price, title: lock ? `Requer piloto Nv ${d.requiredPlayerLevel}` : '',
++            onclick: () => { if (exec(c, (x) => buyShip(x, d.id), `${d.name} adquirida!`)) exec(c, (x) => selectShip(x, d.id)); } },
++          lock ? `🔒 Piloto Nv ${d.requiredPlayerLevel}` : `Comprar ⬡ ${fmt(d.price)}`));
++  });
++
++  const ref = allShips().find((x) => s.ships[x.id].owned) ?? allShips()[0];
++  const partGroups = CATEGORIES.map((cat) => h('section', { class: 'group' }, h('h3', {}, CATEGORY_LABEL[cat]), h('div', { class: 'grid' },
++    ...allParts().filter((p) => p.category === cat).map((p) => {
++      const lock = s.player.level < p.requiredPlayerLevel, have = s.parts.filter((x) => x.defId === p.id).length, contrib = partContribution(getPart(p.id)!, 1);
++      return h('article', { class: `shopcard part r-${p.rarity}`, 'data-shop-part': p.id },
++        h('img', { src: c.thumbs?.part(p.id, ref) || null, alt: '' }), h('h4', {}, p.name), h('small', {}, `${RARITY_LABEL[p.rarity]}${have ? ` · você tem ${have}` : ''}`),
++        h('div', { class: 'chips' }, ...STATS.filter((k) => p.profile[k]).map((k) => h('span', { class: contrib[k] > 0 ? 'up' : 'dn' }, `${contrib[k] > 0 ? '+' : ''}${Math.round(contrib[k])} ${STAT_LABEL[k]}`))),
++        h('button', { class: 'btn gold', 'data-buy': p.id, disabled: lock || s.player.credits < p.price, title: lock ? `Requer piloto Nv ${p.requiredPlayerLevel}` : '',
++          onclick: () => exec(c, (x) => buyPart(x, p.id), 'Peça comprada — equipe no Hangar') }, lock ? `🔒 Piloto Nv ${p.requiredPlayerLevel}` : `Comprar ⬡ ${fmt(p.price)}`));
++    }))));
++  return h('div', { class: 'page shop' }, h('h2', {}, 'LOJA'), sw, tab === 'ships' ? h('div', { class: 'grid ships' }, ...shipCards) : h('div', {}, ...partGroups));
++}
+diff -ruN a/src/ui/thumbs.ts b/src/ui/thumbs.ts
+--- a/src/ui/thumbs.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ui/thumbs.ts	2026-12-27 13:58:31.936394131 +0000
+@@ -0,0 +1,17 @@
++import type { ShipDef } from '../data/schema';
++import { toPalette, ThumbRenderer } from '../render/drawer';
++import { assembleShip, partOnly } from '../render/models';
++import { signature, type ShipView } from './shipView';
++
++/** Miniaturas 3D reais (renderizadas uma vez e guardadas em cache). */
++export class Thumbs {
++  private tr = new ThumbRenderer();
++  private cache = new Map<string, string>();
++  private get(key: string, make: () => string): string {
++    let u = this.cache.get(key);
++    if (u === undefined) { try { u = make(); } catch (e) { console.error('miniatura', e); u = ''; } this.cache.set(key, u); }
++    return u;
++  }
++  ship(v: ShipView): string { return this.get(`s|${signature(v)}`, () => this.tr.render(assembleShip(v.fitted), toPalette(v.def.palette))); }
++  part(defId: string, ship: ShipDef): string { return this.get(`p|${defId}|${ship.id}`, () => this.tr.render(partOnly(defId), toPalette(ship.palette), 0.7, 0.35)); }
++}
+diff -ruN a/tests/render.test.ts b/tests/render.test.ts
+--- a/tests/render.test.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/render.test.ts	2026-12-27 13:58:31.936663280 +0000
+@@ -0,0 +1,44 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { allParts, allShips } from '../src/data/catalog';
++import { assembleShip, hasModel, partMesh } from '../src/render/models';
++import { bounds, signedVolume, triCount } from '../src/render/mesh';
++
++test('toda peça do catálogo tem modelo 3D', () => { for (const p of allParts()) assert.ok(hasModel(p.modelId), `${p.id} → ${p.modelId}`); });
++
++test('malhas válidas: sem NaN, índices dentro do limite, normais unitárias, faces para fora', () => {
++  for (const p of allParts()) {
++    const m = partMesh(p.modelId), n = m.mat.length;
++    assert.ok(m.pos.every(Number.isFinite) && m.nrm.every(Number.isFinite) && m.out.every(Number.isFinite), `${p.modelId}: NaN`);
++    assert.equal(m.pos.length, n * 3); assert.equal(m.nrm.length, n * 3); assert.equal(m.out.length, n * 3);
++    assert.ok(m.idx.every((i) => i >= 0 && i < n), `${p.modelId}: índice fora`);
++    assert.equal(m.idx.length % 3, 0);
++    for (let i = 0; i < n; i++) assert.ok(Math.abs(Math.hypot(m.nrm[i * 3], m.nrm[i * 3 + 1], m.nrm[i * 3 + 2]) - 1) < 1e-6, `${p.modelId}: normal não unitária`);
++    assert.ok(signedVolume(m) > 0, `${p.modelId}: faces voltadas para dentro (volume ${signedVolume(m).toFixed(3)})`);
++  }
++});
++
++test('peças simétricas (asas, propulsores, estabilizador) são espelhadas no eixo X', () => {
++  for (const id of ['wings/delta', 'wings/wide', 'wings/blade', 'thrusters/maneuver', 'thrusters/boost', 'equipment/stabilizer', 'equipment/capacitor']) {
++    const b = bounds(partMesh(id));
++    assert.ok(Math.abs(b.min[0] + b.max[0]) < 1e-6, `${id} assimétrica`);
++  }
++});
++
++test('orçamento de triângulos por nave (celular): até 25 mil, com qualquer combinação padrão', () => {
++  for (const s of allShips()) {
++    const parts = Object.entries(s.defaultLoadout).map(([slotId, defId]) => ({ slotId, defId }));
++    const m = assembleShip(parts), t = triCount(m);
++    assert.ok(t > 1500 && t <= 25000, `${s.id}: ${t} triângulos`);
++    const b = bounds(m);
++    assert.ok(b.max[2] - b.min[2] > 8 && b.max[2] - b.min[2] < 14, `${s.id}: comprimento ${b.max[2] - b.min[2]}`);
++  }
++});
++
++test('trocar uma peça muda a malha montada; equipamento 2 vai para a barriga (invertido)', () => {
++  const base = [{ slotId: 'fuselage', defId: 'fus_standard' }, { slotId: 'wings', defId: 'wing_delta' }];
++  const a = assembleShip(base), b = assembleShip([base[0], { slotId: 'wings', defId: 'wing_wide' }]);
++  assert.notDeepEqual(bounds(a).max, bounds(b).max);
++  const up = bounds(assembleShip([{ slotId: 'equipment1', defId: 'equ_shield' }])), down = bounds(assembleShip([{ slotId: 'equipment2', defId: 'equ_shield' }]));
++  assert.ok(up.min[1] > 0 && down.max[1] < 0.1);
++});
