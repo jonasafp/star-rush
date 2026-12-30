@@ -57,7 +57,7 @@ export function mountApp(root: HTMLElement, game: GameStore, persistent: boolean
     try {
       r.setStage(stage); r.setQuality(game.state.settings.quality);
       const v = shipView(game.state, game.state.selectedShipId), sig = signature(v);
-      if (sig !== lastSig) { r.setShip(assembleShip(v.fitted), toPalette(getShip(v.def.id)!.palette)); lastSig = sig; }
+      if (sig !== lastSig) { r.setShip(assembleShip(v.fitted, v.def.modelId), toPalette(getShip(v.def.id)!.palette)); lastSig = sig; }
     } catch (e) { console.error(e); toast('Erro ao montar a nave 3D (veja o console).', 'err'); }
   }
 

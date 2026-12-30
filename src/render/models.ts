@@ -272,7 +272,55 @@ const WINGS: Record<string, WingO> = {
   blade: { span: 4.75, sweep: 3.45, chord: 3.55, thickness: 0.32, dihedral: 0.16, style: 'blade' }
 };
 
+
+/** NOVA-7: casco monocoque de corrida, com asas-carenagem e propulsão embutida. */
+function nova7(): MeshData {
+  const b = new MB();
+  // Corpo central: perfil contínuo e achatado, com ombros largos e nariz longo.
+  b.lathe([
+    [-4.95, 0.12], [-4.45, 0.48], [-3.65, 0.72], [-2.65, 0.78],
+    [-1.45, 0.69], [0.0, 0.55], [1.45, 0.42], [2.75, 0.27], [4.05, 0.025]
+  ], { c: [0, 0.03, 0], s: [1.0, 0.62], n: 1.35, mat: P, seg: 12 });
+  // Quilha inferior e placas superiores sobrepostas ao casco.
+  b.box([0, -0.38, -2.15], [0.52, 0.13, 2.05], D);
+  b.box([0, 0.43, -1.45], [0.42, 0.075, 1.18], S);
+  b.box([0, 0.39, 0.35], [0.31, 0.055, 1.05], P);
+  // Asas integradas, largas e recortadas: a raiz sobrepõe o corpo e afila para trás.
+  const wing = (side: number): void => {
+    const panel = (pts: [number, number, number][], mat: number, thick = 0.12): void => {
+      b.slab(pts.map(([x,y,z]) => [[side*x,y-thick,z],[side*x,y+thick,z]] as [Vec3,Vec3]), mat);
+    };
+    panel([[0.42,0.10,1.72],[2.15,0.08,1.55],[5.15,0.02,-0.45],[1.25,0.06,-2.55]], P);
+    panel([[1.25,0.06,-2.55],[5.15,0.02,-0.45],[4.72,-0.02,-1.42],[3.35,-0.02,-1.18]], P);
+    panel([[1.05,0.245,1.35],[2.35,0.18,1.12],[4.68,0.08,-0.48],[1.45,0.23,-1.85]], S, 0.018);
+    // Longarina luminosa ciano e luz de ponta.
+    b.box([side*3.12,0.205,-0.42],[1.72,0.025,0.045],G);
+    b.glow([side*4.95,0.13,-0.52],0.28);
+    // Aleta vertical curta, inclinada para fora.
+    b.slab([
+      [[side*3.65,0.08,-0.72],[side*3.65,0.18,-0.72]],
+      [[side*4.55,0.05,-0.55],[side*4.55,0.15,-0.55]],
+      [[side*4.32,0.78,-1.02],[side*4.32,0.88,-1.02]],
+      [[side*3.82,0.68,-1.12],[side*3.82,0.78,-1.12]]
+    ], D);
+    b.box([side*3.95,0.79,-1.08],[0.05,0.025,0.18],G);
+  };
+  wing(-1); wing(1);
+  // Cockpit baixo e estreito, encaixado no dorso do nariz.
+  const canopy = cockpit([0,0.49,1.55],[0.34,0.34,1.38]);
+  // Dois motores grandes dentro da raiz traseira, com bocais internos.
+  const engines = engine({ count: 2, radius: 0.43, length: 1.62, gap: 0.88, z: -3.72 });
+  // Reator dorsal e pequenos dissipadores traseiros.
+  const reactorMesh = reactor({ r: 0.22, ring: true, y: 0.47, z: -2.35 });
+  for (const side of [-1,1]) {
+    b.box([side*0.72,-0.04,-2.8],[0.16,0.11,0.72],D);
+    b.box([side*0.72,0.09,-2.68],[0.07,0.025,0.52],S);
+  }
+  return merge(b.finish(), canopy, engines, reactorMesh);
+}
+
 const BUILDERS: Record<string, () => MeshData> = {
+  'ship/nova': nova7,
   'fuselage/standard': () => hull({ scale: 1 }),
   'fuselage/light': () => hull({ scale: 0.94 }),
   'wings/delta': () => wings(WINGS.delta),
@@ -310,7 +358,8 @@ export function partMesh(modelId: string): MeshData {
 export const hasModel = (modelId: string): boolean => modelId in BUILDERS;
 
 export interface Fitted { slotId: string; defId: string }
-export function assembleShip(parts: readonly Fitted[]): MeshData {
+export function assembleShip(parts: readonly Fitted[], shipModelId?: string): MeshData {
+  if (shipModelId === 'ship/nova') return partMesh('ship/nova');
   const meshes: MeshData[] = [];
   for (const { slotId, defId } of parts) {
     const def = getPart(defId);

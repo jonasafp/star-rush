@@ -12,6 +12,6 @@ export class Thumbs {
     if (u === undefined) { try { u = make(); } catch (e) { console.error('miniatura', e); u = ''; } this.cache.set(key, u); }
     return u;
   }
-  ship(v: ShipView): string { return this.get(`s|${signature(v)}`, () => this.tr.render(assembleShip(v.fitted), toPalette(v.def.palette))); }
+  ship(v: ShipView): string { return this.get(`s|${signature(v)}`, () => this.tr.render(assembleShip(v.fitted, v.def.modelId), toPalette(v.def.palette))); }
   part(defId: string, ship: ShipDef): string { return this.get(`p|${defId}|${ship.id}`, () => this.tr.render(partOnly(defId), toPalette(ship.palette), 0.7, 0.35)); }
 }

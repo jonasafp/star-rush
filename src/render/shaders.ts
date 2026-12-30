@@ -23,11 +23,19 @@ void main(){
   float d=dot(n,normalize(uLight))*0.5+0.5;
   float s=0.46+0.18*smoothstep(0.28,0.31,d)+0.20*smoothstep(0.52,0.55,d)+0.16*smoothstep(0.76,0.79,d);
   vec3 col=base*s*mix(vec3(0.62,0.58,1.05),vec3(1.0,0.98,0.94),smoothstep(0.55,0.85,s));
-  vec3 V=normalize(uCam-vW); vec3 H=normalize(normalize(uLight)+V);
-  float sp=smoothstep(0.93,0.95,pow(max(dot(n,H),0.0),40.0))*0.5;
-  float rim=smoothstep(0.58,0.72,1.0-max(dot(n,V),0.0));
-  if(m==4){ col=mix(uGlass*0.45,uGlass*1.35,smoothstep(-0.2,0.9,n.y)); sp*=2.0; }
-  col+=sp+rim*uRim*0.35*step(float(m),2.5);
+  vec3 V=normalize(uCam-vW); vec3 L=normalize(uLight); vec3 H=normalize(L+V);
+  // PBR estilizado: resposta especular por material, fresnel e roughness aproximada.
+  float rough = m==4 ? 0.16 : (m==2 ? 0.42 : (m==1 ? 0.28 : 0.34));
+  float metal = m==1 ? 0.72 : (m==2 ? 0.48 : (m==4 ? 0.32 : 0.18));
+  float nh=max(dot(n,H),0.0), nv=max(dot(n,V),0.0), nl=max(dot(n,L),0.0);
+  float exponent=mix(88.0,12.0,rough);
+  float spec=pow(nh,exponent)*(1.0-rough*0.55)*mix(0.18,0.72,metal)*smoothstep(0.02,0.22,nl);
+  vec3 f0=mix(vec3(0.04),base,metal);
+  vec3 fresnel=f0+(1.0-f0)*pow(1.0-nv,5.0);
+  vec3 specular=fresnel*spec*1.7;
+  float rim=smoothstep(0.58,0.72,1.0-nv);
+  if(m==4){ col=mix(uGlass*0.45,uGlass*1.35,smoothstep(-0.2,0.9,n.y)); specular*=2.2; }
+  col+=specular+rim*uRim*0.35*step(float(m),2.5);
   if(m==3) col=uGlow*(1.15+0.55*uPulse);
   o=vec4(col,1.0);
 }`;
