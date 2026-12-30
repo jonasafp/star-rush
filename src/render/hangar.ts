@@ -140,7 +140,7 @@ export class HangarRenderer {
     for (const [m, kind] of [[this.floor, 0], [this.walls, 1]] as const) { this.env.i('uKind', kind); gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0); }
     gl.bindVertexArray(null);
     if (this.ship && this.pal) {
-      this.drawer.draw(this.ship, this.pal, { vp, model: translation(0, Math.sin(t * 1.3) * 0.1, 0), cam: eye, pulse: 0.5 + 0.5 * Math.sin(t * 5), outlinePx: (2.4 * W) / cw, viewH: H, fov: this.fov });
+      this.drawer.draw(this.ship, this.pal, { vp, model: translation(0, Math.sin(t * 1.3) * 0.1, 0), cam: eye, pulse: 0.5 + 0.5 * Math.sin(t * 5), time: t, outlinePx: (2.4 * W) / cw, viewH: H, fov: this.fov });
     }
   }
 }

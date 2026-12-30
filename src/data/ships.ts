@@ -18,7 +18,7 @@ export const SHIPS: ShipDef[] = [
     base: { topSpeed: 500, acceleration: 520, handling: 500, turbo: 560, durability: 500, energy: 500, stability: 420, efficiency: 520 }, slots: SLOTS,
     defaultLoadout: { fuselage: 'fus_standard', wings: 'wing_delta', engines: 'eng_ion', thrusters: 'thr_maneuver', cockpit: 'cab_standard', reactor: 'rea_compact', equipment1: 'equ_stabilizer' } },
   { id: 'nova7', name: 'NOVA-7', class: 'speed', price: 8000, requiredPlayerLevel: 2, modelId: 'ship/nova',
-    palette: { primary: '#2f5fd0', secondary: '#e8edf7', dark: '#14172a', glow: '#33d6ff', glass: '#4aa8d8' },
+    palette: { primary: '#e9e6df', secondary: '#263b68', dark: '#111827', glow: '#35cfff', glass: '#35658d' },
     description: 'Casco de exploração e combate refeito para corridas: rápida, nervosa e frágil.',
     base: { topSpeed: 520, acceleration: 520, handling: 480, turbo: 520, durability: 500, energy: 460, stability: 440, efficiency: 500 }, slots: SLOTS,
     defaultLoadout: { fuselage: 'fus_light', wings: 'wing_delta', engines: 'eng_ion', thrusters: 'thr_boost', cockpit: 'cab_aero', reactor: 'rea_compact' } },

@@ -86,3 +86,24 @@ void main(){
   col*=exp(-dist*0.018);
   o=vec4(col,1.0);
 }`;
+
+
+// Pluma de exaustão estilizada: sprites aditivos com distribuição volumétrica barata.
+export const PARTICLE_VS = `#version 300 es
+layout(location=5) in vec4 aSeed;
+uniform mat4 uVP; uniform mat4 uModel; uniform float uPulse; uniform float uTime; uniform float uPx;
+out float vAlpha;
+void main(){
+  float age=fract(aSeed.y+uTime*0.72);
+  float spread=mix(0.08,0.58,age);
+  float x=aSeed.x*1.06+(aSeed.z-0.5)*spread;
+  float y=-0.02+(aSeed.z-0.5)*spread*0.46;
+  float z=-5.05-age*(1.55+0.75*aSeed.w);
+  vec4 clip=uVP*(uModel*vec4(x,y,z,1.0));
+  gl_Position=clip;
+  gl_PointSize=clamp((1.0-age)*(2.0+aSeed.w*4.0)*uPx/max(clip.w,0.1),1.5,28.0);
+  vAlpha=(1.0-age)*(0.38+0.62*aSeed.w)*(0.82+0.18*uPulse);
+}`;
+export const PARTICLE_FS = `#version 300 es
+precision mediump float; in float vAlpha; uniform vec3 uGlow; out vec4 o;
+void main(){ vec2 d=gl_PointCoord*2.0-1.0; float r=dot(d,d); float a=exp(-r*3.0)*(1.0-smoothstep(0.72,1.0,r))*vAlpha; o=vec4(uGlow*a*1.8,a); }`;

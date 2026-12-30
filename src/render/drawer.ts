@@ -1,20 +1,31 @@
 import { GpuMesh, Prog } from './gl';
 import { hex, lookAt, multiply, perspective, translation, type Mat4, type Vec3 } from './math';
 import { bounds, type MeshData } from './mesh';
-import { GLOW_FS, GLOW_VS, OUTLINE_FS, OUTLINE_VS, SHIP_FS, SHIP_VS } from './shaders';
+import { GLOW_FS, GLOW_VS, OUTLINE_FS, OUTLINE_VS, PARTICLE_FS, PARTICLE_VS, SHIP_FS, SHIP_VS } from './shaders';
 
 export interface PaletteDef { primary: string; secondary: string; dark: string; glow: string; glass: string }
 export interface Palette { primary: Vec3; secondary: Vec3; dark: Vec3; glow: Vec3; glass: Vec3 }
 export const toPalette = (p: PaletteDef): Palette => ({ primary: hex(p.primary), secondary: hex(p.secondary), dark: hex(p.dark), glow: hex(p.glow), glass: hex(p.glass) });
 
-export interface DrawOpts { vp: Mat4; model: Mat4; cam: Vec3; pulse: number; outlinePx: number; viewH: number; fov: number }
-const LIGHT: Vec3 = [-0.45, 0.8, 0.55], RIM: Vec3 = [1, 0.55, 0.25];
+export interface DrawOpts { vp: Mat4; model: Mat4; cam: Vec3; pulse: number; time: number; outlinePx: number; viewH: number; fov: number }
+const LIGHT: Vec3 = [-0.45, 0.8, 0.55], RIM: Vec3 = [0.12, 0.62, 1.0];
 
 /** Desenha uma nave: cel shading, contorno (casco invertido) e halos de brilho. */
 export class ShipDrawer {
-  private ship: Prog; private line: Prog; private glow: Prog;
+  private ship: Prog; private line: Prog; private glow: Prog; private particles: Prog;
+  private particleVao: WebGLVertexArrayObject; private particleBuffer: WebGLBuffer;
   constructor(private gl: WebGL2RenderingContext) {
     this.ship = new Prog(gl, SHIP_VS, SHIP_FS); this.line = new Prog(gl, OUTLINE_VS, OUTLINE_FS); this.glow = new Prog(gl, GLOW_VS, GLOW_FS);
+    this.particles = new Prog(gl, PARTICLE_VS, PARTICLE_FS);
+    this.particleVao = gl.createVertexArray()!; this.particleBuffer = gl.createBuffer()!;
+    const seeds: number[] = [];
+    for (let i = 0; i < 96; i++) {
+      const side = i % 2 ? -1 : 1, phase = ((i * 37) % 97) / 97, spread = ((i * 19) % 31) / 30, size = 0.55 + ((i * 13) % 19) / 19;
+      seeds.push(side, phase, spread, size);
+    }
+    gl.bindVertexArray(this.particleVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.particleBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(seeds), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
   }
   draw(m: GpuMesh, pal: Palette, o: DrawOpts): void {
     const gl = this.gl;
@@ -34,6 +45,11 @@ export class ShipDrawer {
       gl.bindVertexArray(m.glowVao); gl.drawArrays(gl.POINTS, 0, m.glowCount);
       gl.depthMask(true); gl.disable(gl.BLEND);
     }
+    // Partículas de exaustão: partículas determinísticas animadas no shader, sem alocação por quadro.
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+    this.particles.use().m4('uVP', o.vp).m4('uModel', o.model).f('uPulse', o.pulse).f('uTime', o.time).f('uPx', o.viewH / (2 * Math.tan(o.fov / 2))).v3('uGlow', pal.glow);
+    gl.bindVertexArray(this.particleVao); gl.drawArrays(gl.POINTS, 0, 96);
+    gl.depthMask(true); gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
   }
 }
@@ -57,7 +73,7 @@ export class ThumbRenderer {
     const W = this.canvas.width, H = this.canvas.height;
     const vp = multiply(perspective(fov, W / H, 0.5, 200), lookAt(eye, c));
     gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    this.drawer.draw(gpu, pal, { vp, model: translation(0, 0, 0), cam: eye, pulse: 0.5, outlinePx: 2, viewH: H, fov });
+    this.drawer.draw(gpu, pal, { vp, model: translation(0, 0, 0), cam: eye, pulse: 0.5, time: 0, outlinePx: 2, viewH: H, fov });
     const url = this.canvas.toDataURL('image/png');
     gpu.dispose();
     return url;

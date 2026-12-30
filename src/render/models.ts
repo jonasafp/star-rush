@@ -273,50 +273,95 @@ const WINGS: Record<string, WingO> = {
 };
 
 
-/** NOVA-7: casco monocoque de corrida, com asas-carenagem e propulsão embutida. */
+/** NOVA-7: interceptor de asa-canard integrada, inspirado na referência de vista superior. */
 function nova7(): MeshData {
   const b = new MB();
-  // Corpo central: perfil contínuo e achatado, com ombros largos e nariz longo.
+
+  // Casco monocoque central: nariz comprido, dorso facetado e cauda estreita.
   b.lathe([
-    [-4.95, 0.12], [-4.45, 0.48], [-3.65, 0.72], [-2.65, 0.78],
-    [-1.45, 0.69], [0.0, 0.55], [1.45, 0.42], [2.75, 0.27], [4.05, 0.025]
-  ], { c: [0, 0.03, 0], s: [1.0, 0.62], n: 1.35, mat: P, seg: 12 });
-  // Quilha inferior e placas superiores sobrepostas ao casco.
-  b.box([0, -0.38, -2.15], [0.52, 0.13, 2.05], D);
-  b.box([0, 0.43, -1.45], [0.42, 0.075, 1.18], S);
-  b.box([0, 0.39, 0.35], [0.31, 0.055, 1.05], P);
-  // Asas integradas, largas e recortadas: a raiz sobrepõe o corpo e afila para trás.
+    [-5.05, 0.10], [-4.72, 0.34], [-4.05, 0.53], [-3.15, 0.61],
+    [-2.15, 0.58], [-0.75, 0.48], [0.75, 0.40], [2.05, 0.34],
+    [3.25, 0.27], [4.45, 0.17], [5.35, 0.015]
+  ], { c: [0, 0.02, 0], s: [1.0, 0.72], n: 1.35, mat: P, seg: 16 });
+
+  // Quilha inferior, espinha dorsal e placas longitudinais de blindagem.
+  b.box([0, -0.39, -2.35], [0.34, 0.16, 2.45], D);
+  b.box([0, 0.43, -1.15], [0.31, 0.075, 2.55], S);
+  b.box([0, 0.38, 2.65], [0.19, 0.045, 1.95], P);
+  b.box([0, 0.31, -3.72], [0.43, 0.11, 0.92], D);
+
+  // A asa é construída como um conjunto de placas facetadas sobrepostas.
+  // Cada placa tem espessura real e termina em bordos recortados, sem aleta de avião.
   const wing = (side: number): void => {
-    const panel = (pts: [number, number, number][], mat: number, thick = 0.12): void => {
-      b.slab(pts.map(([x,y,z]) => [[side*x,y-thick,z],[side*x,y+thick,z]] as [Vec3,Vec3]), mat);
+    const plate = (points: [number, number, number, number][], mat: number): void => {
+      b.slab(points.map(([x, y, z, thick]) => [
+        [side * x, y - thick, z], [side * x, y + thick, z]
+      ] as [Vec3, Vec3]), mat);
     };
-    panel([[0.42,0.10,1.72],[2.15,0.08,1.55],[5.15,0.02,-0.45],[1.25,0.06,-2.55]], P);
-    panel([[1.25,0.06,-2.55],[5.15,0.02,-0.45],[4.72,-0.02,-1.42],[3.35,-0.02,-1.18]], P);
-    panel([[1.05,0.245,1.35],[2.35,0.18,1.12],[4.68,0.08,-0.48],[1.45,0.23,-1.85]], S, 0.018);
-    // Longarina luminosa ciano e luz de ponta.
-    b.box([side*3.12,0.205,-0.42],[1.72,0.025,0.045],G);
-    b.glow([side*4.95,0.13,-0.52],0.28);
-    // Aleta vertical curta, inclinada para fora.
-    b.slab([
-      [[side*3.65,0.08,-0.72],[side*3.65,0.18,-0.72]],
-      [[side*4.55,0.05,-0.55],[side*4.55,0.15,-0.55]],
-      [[side*4.32,0.78,-1.02],[side*4.32,0.88,-1.02]],
-      [[side*3.82,0.68,-1.12],[side*3.82,0.78,-1.12]]
+
+    // Ombro largo que nasce por baixo da fuselagem e forma a raiz da asa.
+    plate([
+      [0.42, 0.12, 2.45, 0.16], [2.12, 0.10, 2.22, 0.16],
+      [2.85, 0.06, -0.15, 0.13], [1.08, 0.08, -1.75, 0.14]
+    ], P);
+
+    // Grande carenagem externa: bordo dianteiro oblíquo e ponta longa e afilada.
+    plate([
+      [1.62, 0.08, 2.18, 0.15], [5.28, 0.04, 1.72, 0.13],
+      [4.72, 0.015, -0.15, 0.11], [3.42, 0.025, -3.95, 0.10]
+    ], P);
+
+    // Lâmina interna recortada, criando o vazio característico entre asa e casco.
+    plate([
+      [1.12, 0.045, -1.18, 0.12], [2.88, 0.035, -0.10, 0.11],
+      [3.38, 0.02, -2.45, 0.095], [2.12, 0.025, -4.72, 0.075]
+    ], S);
+
+    // Painel azul-marinho profundo, embutido na face superior da asa.
+    plate([
+      [1.88, 0.235, 1.50, 0.018], [4.62, 0.17, 1.18, 0.018],
+      [4.12, 0.135, -0.18, 0.018], [2.95, 0.14, -2.85, 0.018]
     ], D);
-    b.box([side*3.95,0.79,-1.08],[0.05,0.025,0.18],G);
+
+    // Placa de transição clara, com recorte diagonal junto à raiz.
+    plate([
+      [0.92, 0.255, 1.38, 0.018], [2.12, 0.235, 1.18, 0.018],
+      [2.66, 0.20, -0.25, 0.018], [1.55, 0.19, -1.22, 0.018]
+    ], S);
+
+    // Reforços de borda, pequenas placas técnicas e conduítes ciano.
+    b.box([side * 3.30, 0.19, -0.72], [1.18, 0.025, 0.045], G);
+    b.box([side * 2.10, 0.21, 1.53], [0.42, 0.025, 0.055], D);
+    b.box([side * 4.76, 0.105, 1.23], [0.20, 0.025, 0.055], D);
+    for (const z of [0.78, 0.25, -0.28, -0.81]) {
+      b.box([side * (2.72 + (0.78 - z) * 0.18), 0.205, z], [0.22, 0.018, 0.035], S);
+    }
+    b.box([side * 4.48, 0.12, -0.62], [0.055, 0.025, 0.22], G);
+    b.glow([side * 4.86, 0.13, 1.48], 0.20);
+    b.glow([side * 3.25, 0.18, -0.72], 0.14);
+
+    // Pequeno sensor preto na raiz da asa, com lente luminosa.
+    b.box([side * 1.55, 0.31, 2.12], [0.38, 0.13, 0.34], D);
+    b.ellipsoid([side * 1.55, 0.43, 2.12], [0.16, 0.055, 0.19], GL);
+    b.glow([side * 1.55, 0.46, 2.12], 0.16);
   };
-  wing(-1); wing(1);
-  // Cockpit baixo e estreito, encaixado no dorso do nariz.
-  const canopy = cockpit([0,0.49,1.55],[0.34,0.34,1.38]);
-  // Dois motores grandes dentro da raiz traseira, com bocais internos.
-  const engines = engine({ count: 2, radius: 0.43, length: 1.62, gap: 0.88, z: -3.72 });
-  // Reator dorsal e pequenos dissipadores traseiros.
-  const reactorMesh = reactor({ r: 0.22, ring: true, y: 0.47, z: -2.35 });
-  for (const side of [-1,1]) {
-    b.box([side*0.72,-0.04,-2.8],[0.16,0.11,0.72],D);
-    b.box([side*0.72,0.09,-2.68],[0.07,0.025,0.52],S);
+  wing(1);
+  wing(-1);
+
+  // Cockpit estreito, profundo e centralizado na espinha dorsal.
+  const canopy = cockpit([0, 0.47, 2.62], [0.31, 0.34, 1.58]);
+  // Dois propulsores alojados dentro da raiz traseira das asas.
+  const engines = engine({ count: 2, radius: 0.39, length: 1.72, gap: 2.12, z: -3.62 });
+
+  // Reator central e dissipadores embutidos na carenagem traseira.
+  const core = reactor({ r: 0.20, ring: true, y: 0.43, z: -2.75 });
+  for (const side of [-1, 1]) {
+    b.box([side * 0.78, -0.015, -3.38], [0.18, 0.12, 0.88], D);
+    b.box([side * 0.79, 0.12, -3.30], [0.075, 0.025, 0.58], G);
+    b.glow([side * 0.79, 0.15, -3.28], 0.13);
   }
-  return merge(b.finish(), canopy, engines, reactorMesh);
+
+  return merge(b.finish(), canopy, engines, core);
 }
 
 const BUILDERS: Record<string, () => MeshData> = {
